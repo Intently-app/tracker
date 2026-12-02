@@ -59,6 +59,20 @@
         283,
         284
       ]
+    },
+    {
+      "slug": "qiraat",
+      "name": "Qira'at",
+      "label": "project:qiraat",
+      "board": 7,
+      "repos": [
+        "Intently-app/qiraat"
+      ],
+      "title_keywords": [
+        "qiraat",
+        "qira'at",
+        "qandeel"
+      ]
     }
   ]
 }
