@@ -11,7 +11,8 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 CONF_PATH = os.path.join(ROOT, "projects.json")
-# Client work lives in private repos and in this untracked file, so the public tracker never names it.
+# Client work lives in private repos and in the private registry (conf["private_registry"]); a local copy of its
+# projects.private.json, if present, wins. The public tracker never names it.
 PRIVATE_CONF_PATH = os.path.join(ROOT, "projects.private.json")
 LIFECYCLES = ("active", "paused", "archived")
 
@@ -37,14 +38,27 @@ def gh(*args, parse=True, check=True):
 
 
 # ------------------------------------------------------------------------------------------------ registry
+def private_registry(conf):
+    """Client projects: the local projects.private.json if there is one, else the same file in the private repo
+    conf["private_registry"]. Without access (CI's token, anyone else) this is empty, so only public projects show."""
+    if os.path.exists(PRIVATE_CONF_PATH):
+        with open(PRIVATE_CONF_PATH) as f:
+            return json.load(f).get("projects", [])
+    repo = conf.get("private_registry")
+    if not repo or os.environ.get("HUB_PUBLIC_ONLY"):
+        return []
+    r = subprocess.run(["gh", "api", f"repos/{repo}/contents/projects.private.json",
+                        "-H", "Accept: application/vnd.github.raw+json"], capture_output=True, text=True)
+    return json.loads(r.stdout).get("projects", []) if r.returncode == 0 and r.stdout.strip() else []
+
+
 def load_conf(private=True):
     with open(CONF_PATH) as f:
         conf = json.load(f)
-    if private and os.path.exists(PRIVATE_CONF_PATH):
-        with open(PRIVATE_CONF_PATH) as f:
-            for p in json.load(f).get("projects", []):
-                p["private"] = True
-                conf["projects"].append(p)
+    if private:
+        for p in private_registry(conf):
+            p["private"] = True
+            conf["projects"].append(p)
     for p in conf["projects"]:
         p.setdefault("lifecycle", "active")
     return conf

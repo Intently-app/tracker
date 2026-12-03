@@ -16,5 +16,6 @@
 Hub and the registry entry in `projects.json`. `scripts/registry_check.py` fails CI when a `project:*` label with
 open issues has no registry entry, so a project can't drift off the boards unseen.
 
-A client project goes in the untracked `projects.private.json`, with its issues in a private repo; never name it
-in this public repo (no label, title or comment here).
+A client project goes in `projects.private.json` in the private repo named by `private_registry` in `projects.json`
+(the scripts read it from there; a local copy wins), with its issues in a private repo (`issue_repo`) and no
+`project:*` label here. Never name it in this public repo (no label, title or comment).

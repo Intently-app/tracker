@@ -3,6 +3,7 @@
   "owner": "Fa-d",
   "repo": "Intently-app/tracker",
   "hub": 2,
+  "private_registry": "Intently-app/hub-private",
   "projects": [
     {
       "slug": "respite",
