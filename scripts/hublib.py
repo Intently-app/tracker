@@ -1,0 +1,154 @@
+"""Shared helpers for the tracker scripts (Intently-app/tracker#414). gh CLI only, no other dependencies.
+
+Every list here pages through to the end. Where a count is known, it is checked, and a short read raises
+instead of quietly dropping items: past a few hundred issues, truncation is the bug that grows unseen.
+"""
+import json
+import os
+import subprocess
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+CONF_PATH = os.path.join(ROOT, "projects.json")
+# Client work lives in private repos and in this untracked file, so the public tracker never names it.
+PRIVATE_CONF_PATH = os.path.join(ROOT, "projects.private.json")
+LIFECYCLES = ("active", "paused", "archived")
+
+WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit")}
+WRITE_GAP = float(os.environ.get("BOARDS_WRITE_GAP", "0.9"))  # seconds; GitHub's secondary limit is ~80 writes a minute
+_last_write = [0.0]
+
+
+class Truncated(RuntimeError):
+    """A list came back shorter than GitHub says it is."""
+
+
+def gh(*args, parse=True, check=True):
+    if tuple(args[:2]) in WRITES:  # pace writes so a big sync never trips the secondary rate limit
+        wait = _last_write[0] + WRITE_GAP - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_write[0] = time.monotonic()
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"gh {' '.join(args)[:200]}: {r.stderr.strip()}")
+    return json.loads(r.stdout) if parse and r.stdout.strip() else r.stdout
+
+
+# ------------------------------------------------------------------------------------------------ registry
+def load_conf(private=True):
+    with open(CONF_PATH) as f:
+        conf = json.load(f)
+    if private and os.path.exists(PRIVATE_CONF_PATH):
+        with open(PRIVATE_CONF_PATH) as f:
+            for p in json.load(f).get("projects", []):
+                p["private"] = True
+                conf["projects"].append(p)
+    for p in conf["projects"]:
+        p.setdefault("lifecycle", "active")
+    return conf
+
+
+def save_conf(conf):
+    public = dict(conf, projects=[{k: v for k, v in p.items() if k != "private"}
+                                  for p in conf["projects"] if not p.get("private")])
+    with open(CONF_PATH, "w") as f:
+        json.dump(public, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+
+
+def project(conf, slug):
+    for p in conf["projects"]:
+        if p["slug"] == slug:
+            return p
+    raise SystemExit(f"no project '{slug}' in projects.json; known: {', '.join(p['slug'] for p in conf['projects'])}")
+
+
+# --------------------------------------------------------------------------------------------------- issues
+ISSUE_FIELDS = """id number title url state stateReason closedAt updatedAt createdAt
+  author{login} milestone{title} labels(first:50){totalCount nodes{name}} comments{totalCount}"""
+# Field values (Status, Next step, ...) are read from the boards, not from issue.projectItems: GitHub does not list
+# a user-owned board's items on an org repo's issues (always 0). Org issue fields (tracker#415) remove this split.
+
+
+def _flatten(node, with_body):
+    labels = node.pop("labels")
+    if labels["totalCount"] > len(labels["nodes"]):
+        raise Truncated(f"#{node['number']} has {labels['totalCount']} labels; only {len(labels['nodes'])} read")
+    node["labels"] = [{"name": l["name"]} for l in labels["nodes"]]
+    node["comments"] = node["comments"]["totalCount"]
+    if not with_body:
+        node.pop("body", None)
+    return node
+
+
+def issues(repo, states=("OPEN", "CLOSED"), labels=None, since=None, with_body=False):
+    """Every issue in repo (optionally only those with one of `labels`, or updated since an ISO time), paged to the
+    end and checked against GitHub's count."""
+    owner, name = repo.split("/")
+    q = f"""query($owner:String!,$name:String!,$endCursor:String,$states:[IssueState!],$labels:[String!],$since:DateTime){{
+      repository(owner:$owner,name:$name){{issues(first:100,after:$endCursor,states:$states,
+        filterBy:{{labels:$labels,since:$since}},orderBy:{{field:CREATED_AT,direction:ASC}}){{
+        totalCount pageInfo{{hasNextPage endCursor}} nodes{{{ISSUE_FIELDS}{' body' if with_body else ''}}}}}}}}}"""
+    args = ["api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={q}"]
+    for s in states:
+        args += ["-f", f"states[]={s}"]
+    for l in labels or []:
+        args += ["-f", f"labels[]={l}"]
+    if since:
+        args += ["-f", f"since={since}"]
+    pages = gh(*args)
+    out = [n for p in pages for n in p["data"]["repository"]["issues"]["nodes"]]
+    total = pages[-1]["data"]["repository"]["issues"]["totalCount"] if pages else 0
+    if len(out) != total:
+        raise Truncated(f"{repo}: read {len(out)} issues of {total}")
+    return [_flatten(n, with_body) for n in out]
+
+
+def labels_of(issue):
+    return {l["name"] for l in issue["labels"]}
+
+
+def repo_labels(repo):
+    owner, name = repo.split("/")
+    q = """query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){
+      labels(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{name
+        issues(states:OPEN){totalCount}}}}}"""
+    pages = gh("api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={q}")
+    return {n["name"]: n["issues"]["totalCount"] for p in pages for n in p["data"]["repository"]["labels"]["nodes"]}
+
+
+# --------------------------------------------------------------------------------------------------- boards
+_VALUE = "field{... on ProjectV2FieldCommon{name}}"
+BOARD_QUERY = f"""query($owner:String!,$number:Int!,$endCursor:String){{repositoryOwner(login:$owner){{
+  ... on ProjectV2Owner{{projectV2(number:$number){{items(first:100,after:$endCursor){{
+    totalCount pageInfo{{hasNextPage endCursor}}
+    nodes{{id content{{... on Issue{{url}} ... on PullRequest{{url}}}} fieldValues(first:30){{nodes{{
+      ... on ProjectV2ItemFieldSingleSelectValue{{name {_VALUE}}}
+      ... on ProjectV2ItemFieldTextValue{{text {_VALUE}}}
+      ... on ProjectV2ItemFieldIterationValue{{title {_VALUE}}}
+      ... on ProjectV2ItemFieldNumberValue{{number {_VALUE}}}
+      ... on ProjectV2ItemFieldDateValue{{date {_VALUE}}}}}}}}}}}}}}}}}"""
+
+
+def board_items(owner, number):
+    """Every item on a board as {id, content: {url}, <field name in lowercase>: value}, the shape of
+    `gh project item-list`, but without item bodies (item-list fetches every body, which trips GitHub's secondary
+    rate limit on big boards). Paged to the end and checked against the board's count."""
+    pages = gh("api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"number={number}",
+               "-f", f"query={BOARD_QUERY}")
+    conns = [p["data"]["repositoryOwner"]["projectV2"]["items"] for p in pages]
+    out = []
+    for n in (n for c in conns for n in c["nodes"]):
+        item = {"id": n["id"], "content": n["content"] or {}}
+        for v in n["fieldValues"]["nodes"]:
+            name = (v.get("field") or {}).get("name")
+            val = next((v[k] for k in ("name", "text", "title", "number", "date") if k in v), None)
+            if name and val not in ("", None):
+                item[name.lower()] = val
+        out.append(item)
+    total = conns[-1]["totalCount"] if conns else 0
+    if len(out) != total:
+        raise Truncated(f"board #{number}: read {len(out)} items of {total}")
+    return out

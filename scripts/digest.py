@@ -1,24 +1,39 @@
-"""Weekly digest of open tasks, grouped by what needs attention. Uses only the gh CLI."""
-import json, os, subprocess
+"""Weekly digest of open tasks, grouped by what needs attention. Uses only the gh CLI.
+
+Every open issue is read (paged to the end, never truncated). The digest opens with one line per project, so it
+stays readable as projects are added; the per-section lists follow.
+"""
+import os
+import sys
 from datetime import datetime, timedelta, timezone
 
-repo = os.environ["REPO"]
-issues = json.loads(subprocess.check_output(["gh", "issue", "list", "-R", repo, "--state", "open", "--limit", "500",
-                                             "--json", "number,title,labels,milestone,updatedAt"]))
-issues = [i for i in issues if not any(l["name"] == "digest" for l in i["labels"])]
-has = lambda i, n: any(l["name"] == n for l in i["labels"])
-stale_before = datetime.now(timezone.utc) - timedelta(days=14)
-line = lambda i: f"- #{i['number']} {i['title']} ({(i['milestone'] or {}).get('title', 'no quarter')})"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hublib import issues, labels_of, load_conf  # noqa: E402
 
+repo = os.environ["REPO"]
+conf = load_conf(private=False)
+rows = [i for i in issues(repo, states=("OPEN",)) if not labels_of(i) & {"digest", "metrics-digest"}]
+has = lambda i, n: n in labels_of(i)  # noqa: E731
+stale_before = datetime.now(timezone.utc) - timedelta(days=14)
+line = lambda i: f"- #{i['number']} {i['title']} ({(i['milestone'] or {}).get('title', 'no quarter')})"  # noqa: E731
+
+print(f"{len(rows)} open tasks.\n")
+print("## By project")
+for p in conf["projects"]:
+    mine = [i for i in rows if has(i, p["label"])]
+    if p["lifecycle"] == "archived" or (p.get("issue_repo") and not mine):
+        continue
+    print(f"- **{p['name']}**: {len(mine)} open · needs:human {sum(has(i, 'needs:human') for i in mine)} · "
+          f"blocked {sum(has(i, 'blocked') for i in mine)} · agent:ready {sum(has(i, 'agent:ready') for i in mine)}")
+print()
 sections = [
-    ("Waiting on you (needs:human)", [i for i in issues if has(i, "needs:human")]),
-    ("Blocked", [i for i in issues if has(i, "blocked")]),
-    ("Selected for an agent", [i for i in issues if has(i, "agent:ready")]),
-    ("Open bugs", [i for i in issues if has(i, "bug")]),
-    ("No update in 14 days", [i for i in issues if datetime.fromisoformat(i["updatedAt"].replace("Z", "+00:00")) < stale_before]),
+    ("Waiting on you (needs:human)", [i for i in rows if has(i, "needs:human")]),
+    ("Blocked", [i for i in rows if has(i, "blocked")]),
+    ("Selected for an agent", [i for i in rows if has(i, "agent:ready")]),
+    ("Open bugs", [i for i in rows if has(i, "bug")]),
+    ("No update in 14 days", [i for i in rows if datetime.fromisoformat(i["updatedAt"].replace("Z", "+00:00")) < stale_before]),
 ]
-print(f"{len(issues)} open tasks.\n")
-for name, rows in sections:
-    print(f"## {name} ({len(rows)})")
-    print("\n".join(map(line, rows)) or "- none")
+for name, group in sections:
+    print(f"## {name} ({len(group)})")
+    print("\n".join(map(line, group)) or "- none")
     print()

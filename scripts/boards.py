@@ -11,75 +11,27 @@
 Without --apply nothing changes on GitHub; the commands print what they would do.
 The project board is where agents set Status; the Hub mirrors it (one-way, board -> Hub) on every sync.
 """
-import json
 import os
 import re
-import subprocess
 import sys
-import time
 from datetime import datetime, timedelta, timezone
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CONF_PATH = os.path.join(os.path.dirname(HERE), "projects.json")
-# Client work lives in private repos and in this untracked file, so the public tracker never names it.
-PRIVATE_CONF_PATH = os.path.join(os.path.dirname(HERE), "projects.private.json")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hublib import board_items, gh, issues, labels_of, load_conf, save_conf  # noqa: E402
+
 CHORE_TITLE = re.compile(r"^(Docs: update|Design: update the canvas|Changelog: one line|Article: draft|Check impact:)")
 MIRRORED_FIELDS = ["Status", "Priority", "Size", "Quarter", "Blocked on", "Next step", "Code repo"]
 VERIFY_MARK = re.compile(r"<!-- respite-verify v1 head=[0-9a-f]{40} issue=([A-Za-z0-9._/-]+#\d+) verdict=PASS -->")
 
 
-WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit")}
-WRITE_GAP = float(os.environ.get("BOARDS_WRITE_GAP", "0.9"))  # seconds; GitHub's secondary limit is ~80 writes a minute
-_last_write = [0.0]
-
-
-def gh(*args, parse=True, check=True):
-    if tuple(args[:2]) in WRITES:  # pace writes so a big sync never trips the secondary rate limit
-        wait = _last_write[0] + WRITE_GAP - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        _last_write[0] = time.monotonic()
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if check and r.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)}: {r.stderr.strip()}")
-    return json.loads(r.stdout) if parse and r.stdout.strip() else r.stdout
-
-
-def load_conf():
-    with open(CONF_PATH) as f:
-        conf = json.load(f)
-    if os.path.exists(PRIVATE_CONF_PATH):
-        with open(PRIVATE_CONF_PATH) as f:
-            for p in json.load(f).get("projects", []):
-                p["private"] = True
-                conf["projects"].append(p)
-    return conf
-
-
-def save_conf(conf):
-    public = dict(conf, projects=[p for p in conf["projects"] if not p.get("private")])
-    with open(CONF_PATH, "w") as f:
-        json.dump(public, f, indent=2)
-        f.write("\n")
-
-
 def all_issues(repo):
-    return gh("issue", "list", "-R", repo, "--state", "all", "--limit", "2000",
-              "--json", "number,title,labels,state,stateReason,closedAt,url,id")
+    return issues(repo)  # paged to the end and checked; never truncated
 
 
 def issues_everywhere(conf):
     """The tracker's issues plus those of every project that keeps its issues in its own (private) repo."""
     repos = [conf["repo"]] + sorted({p["issue_repo"] for p in conf["projects"] if p.get("issue_repo")})
     return [i for r in repos for i in all_issues(r)]
-
-
-def labels_of(issue):
-    return {l["name"] for l in issue["labels"]}
-
-
-def board_items(owner, number):
-    return gh("project", "item-list", str(number), "--owner", owner, "--format", "json", "--limit", "3000")["items"]
 
 
 class Board:
@@ -90,6 +42,7 @@ class Board:
         view = gh("project", "view", str(number), "--owner", owner, "--format", "json")
         self.id = view["id"]
         self.fields = {}
+        # A board holds at most 50 fields (GitHub limit), so 100 never truncates.
         for f in gh("project", "field-list", str(number), "--owner", owner, "--format", "json", "--limit", "100")["fields"]:
             self.fields[f["name"]] = {"id": f["id"], "type": f["type"],
                                       "options": {o["name"]: o["id"] for o in f.get("options", [])}}
@@ -142,7 +95,8 @@ def cmd_new(conf, slug, name, repos, apply):
              "--title", name, "--format", "json")
     number = out["number"]
     gh("project", "link", str(number), "--owner", conf["owner"], "--repo", conf["repo"], parse=False, check=False)
-    conf["projects"].append({"slug": slug, "name": name, "label": label, "board": number, "repos": repos})
+    conf["projects"].append({"slug": slug, "name": name, "label": label, "board": number, "repos": repos,
+                             "lifecycle": "active"})
     save_conf(conf)
     print(f"created board #{number}: https://github.com/users/{conf['owner']}/projects/{number}")
 
@@ -150,11 +104,8 @@ def cmd_new(conf, slug, name, repos, apply):
 # ---------------------------------------------------------------------------------------------- backfill
 def guess_project(issue, hub_item, conf):
     title = issue["title"]
-    for p in conf["projects"]:  # a word in the title, from each project's title_keywords
-        if any(re.search(rf"\b{re.escape(k)}\b", title, re.I) for k in p.get("title_keywords", [])):
-            return p["slug"]
-    for p in conf["projects"]:
-        if issue["number"] in p.get("issues", []):
+    for p in conf["projects"]:  # the project's slug or name as a word in the title
+        if re.search(rf"\b({re.escape(p['slug'])}|{re.escape(p['name'])})\b", title, re.I):
             return p["slug"]
     if hub_item and hub_item.get("project") == "Respite":
         return "respite"
