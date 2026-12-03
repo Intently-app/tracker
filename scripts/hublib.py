@@ -129,7 +129,7 @@ BOARD_QUERY = f"""query($owner:String!,$number:Int!,$endCursor:String){{reposito
       ... on ProjectV2ItemFieldTextValue{{text {_VALUE}}}
       ... on ProjectV2ItemFieldIterationValue{{title {_VALUE}}}
       ... on ProjectV2ItemFieldNumberValue{{number {_VALUE}}}
-      ... on ProjectV2ItemFieldDateValue{{date {_VALUE}}}}}}}}}}}}}}}}}"""
+      ... on ProjectV2ItemFieldDateValue{{date {_VALUE}}}}}}}}}}}}}}}}}}}"""
 
 
 def board_items(owner, number):
