@@ -45,7 +45,9 @@ Never list or read every issue, and never load another project's issues.
 
 Tasks are issues in `Intently-app/tracker` (pipeline docs/design/changelog chores: `Intently-app/respite-docs`).
 Label `project:<slug>` (required) puts an issue on its project's board; the **Hub**
-(`gh project view 2 --owner Fa-d --web`) shows everything. Board fields: `Status` (Todo, In progress, Blocked,
-Done), `Priority` (P0 urgent … P3 someday), `Size` (S days, M 1–3 weeks, L month+), `Quarter` (also the milestone
-`Q4-2026`, `Q1-2027`, …), `Code repo`, `Blocked on`, `Next step`. Labels: `platform:*`, `area:*`, `bug`,
-`blocked`, `needs:human` (owner-only steps), `agent:ready` (selected for an agent), `chore`, `needs:verify`.
+(`gh project view 1 --owner Intently-app --web`) shows everything. Fields live **on the issue** (org issue fields;
+boards only show them), read and set with `python3 scripts/fields.py get|set <repo>#<n> "Name=value"`: `Stage`
+(the task status: Todo, In progress, Blocked, Done; GitHub reserves "Status"), `Priority` (P0 urgent … P3 someday),
+`Size` (S days, M 1–3 weeks, L month+), `Quarter` (`Q4-2026`, `Q1-2027`, …), `Code repo`, `Blocked on`,
+`Next step`. Labels: `platform:*`, `area:*`, `bug`, `blocked`, `needs:human` (owner-only steps), `agent:ready`
+(selected for an agent), `chore`, `needs:verify`.

@@ -5,8 +5,9 @@
 - Before creating an issue, search for an existing one:
   `gh issue list -R Intently-app/tracker --search "<words>" --state all`.
 - Titles start with a verb. The body ends with **Done when:**.
-- The nightly sync puts it on its project's board and the Hub; to set fields at once, run
-  `gh project item-add <board from projects.json> --owner Fa-d --url <issue url>` and edit the fields there.
+- Set its fields on the issue itself (org issue fields; every board shows them):
+  `python3 scripts/fields.py set Intently-app/tracker#<n> "Stage=Todo" "Priority=P2" "Size=S" "Quarter=Q1-2027"`.
+  The nightly sync puts it on the boards; nothing needs setting there.
 - A feature is a parent issue with platform sub-issues: see [feature-shape.md](feature-shape.md).
 - Owner-only steps get `needs:human`; bugs get `bug`.
 

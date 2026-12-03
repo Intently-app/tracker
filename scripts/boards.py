@@ -149,10 +149,23 @@ def cmd_backfill(conf, apply):
 
 
 # -------------------------------------------------------------------------------------------------- sync
+def issue_values(issue):
+    """The issue's org fields under the boards' field names (the issue field Stage is the boards' Status)."""
+    out = {}
+    for k, v in (issue.get("issue_fields") or {}).items():
+        name = "Status" if k == "Stage" else k
+        if name in MIRRORED_FIELDS and v not in (None, ""):
+            out[name] = v
+    return out
+
+
 def cmd_sync(conf, apply):
     issues = issues_everywhere(conf)
     hub = Board(conf["owner"], conf["hub"])
     boards = {p["slug"]: Board(conf["owner"], p["board"]) for p in conf["projects"]}
+    # The org Hub (tracker#415) shows org issue fields, which live on the issue: it only needs the item, no mirroring.
+    org = conf["repo"].split("/")[0]
+    org_hub = Board(org, conf["org_hub"]) if conf.get("org_hub") else None
     by_label = {p["label"]: p["slug"] for p in conf["projects"]}
     stats = {"added": 0, "removed": 0, "mirrored": 0, "failed": 0}
     unlabelled = []
@@ -202,7 +215,21 @@ def cmd_sync(conf, apply):
         if want and not chore and url not in hub.items and i["state"] == "OPEN":
             stats["added"] += 1
             act(f"add #{i['number']} to the Hub", hub.add, url)
-        # mirror Status from the project board to the Hub
+        if org_hub and want and not chore and url not in org_hub.items and i["state"] == "OPEN":
+            stats["added"] += 1
+            act(f"add #{i['number']} to the org Hub", org_hub.add, url)
+        src = issue_values(i)
+        if src:  # the issue's org fields are the truth (tracker#415): copy them onto its user boards until those retire
+            for b, where in [(boards[s], s) for s in sorted(want)] + [(hub, "Hub")]:
+                if url not in b.items:
+                    continue
+                for f, v in src.items():
+                    if Board.value(b.items[url], f) != v:
+                        stats["mirrored"] += 1
+                        act(f"{where} {f} of #{i['number']}: {Board.value(b.items[url], f)} -> {v} (from the issue)",
+                            b.set, url, f, v)
+            continue
+        # no issue fields yet: mirror Status from the project board to the Hub, as before
         for slug in want:
             b = boards[slug]
             if url in b.items and url in hub.items:
