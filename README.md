@@ -7,6 +7,7 @@ What I'm building, and how it's going: one issue per task, verified before it cl
 | Respite: digital wellbeing for Android, iPhone and the browser | [Respite](https://github.com/users/Fa-d/projects/3) |
 | Hisab: AI-first finance ledger | [Hisab](https://github.com/users/Fa-d/projects/4) |
 | Intently platform: shared sign-in, CI, this tracker | [Intently Platform](https://github.com/users/Fa-d/projects/6) |
+| Qira'at: listen to the Quran ayah by ayah, on phone and Wear OS | [Qira'at](https://github.com/users/Fa-d/projects/7) |
 
 Each task carries a `project:*` label. **Done means merged and independently verified**: a separate agent checks
 each "Done when" against the code before the merge (see [AGENTS.md](AGENTS.md)). Issues and comments from people
