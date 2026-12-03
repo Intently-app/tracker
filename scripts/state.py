@@ -56,6 +56,13 @@ def board_fields(conf, p):
     return out
 
 
+def from_issue(i):
+    """Org issue fields (tracker#415) win over board fields. Stage is the issue field for Status ("Status" is a
+    reserved name for issue fields)."""
+    v = {("Status" if k == "Stage" else k): val for k, val in i.get("issue_fields", {}).items() if val not in (None, "")}
+    return {k: v[k] for k in ("Status", "Priority", "Size", "Next step", "Blocked on") if k in v}
+
+
 def bucket(i, f):
     lab, status = labels_of(i), f.get("Status")
     if "agent:ready" in lab:
@@ -84,7 +91,7 @@ def render(conf, p, cap=DEFAULT_CAP, days=7):
     since = datetime.now(timezone.utc) - timedelta(days=days)
     repo, items = project_issues(conf, p, since)
     fields = board_fields(conf, p)
-    f = lambda i: fields.get(i["url"], {})  # noqa: E731
+    f = lambda i: {**fields.get(i["url"], {}), **from_issue(i)}  # noqa: E731
     open_ = [i for i in items if i["state"] == "OPEN"]
     closed = sorted((i for i in items if i["state"] == "CLOSED"), key=lambda i: i["closedAt"], reverse=True)
     groups = {k: [] for k in ("selected", "progress", "blocked", "owner", "todo")}

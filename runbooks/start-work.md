@@ -15,8 +15,8 @@ Read [AGENTS.md](../AGENTS.md) first (trust rule, what to read and in what order
 
 ## While working
 
-- Comment on the issue when you start, with what you plan to do. Remove `agent:ready`. Set Status to
-  In progress on the project's board.
+- Comment on the issue when you start, with what you plan to do. Remove `agent:ready`. Set its Stage (the
+  task status) to In progress: `python3 scripts/fields.py set Intently-app/tracker#<n> "Stage=In progress"`.
 - Do the work in the repo named in `Code repo`. Reference the task in commits and PRs as
   `Intently-app/tracker#<n>` (a full reference works across accounts).
 - Never do anything under `needs:human` yourself. Write the exact steps for the owner in a comment.

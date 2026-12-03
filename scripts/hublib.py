@@ -27,10 +27,7 @@ class Truncated(RuntimeError):
 
 def gh(*args, parse=True, check=True):
     if tuple(args[:2]) in WRITES:  # pace writes so a big sync never trips the secondary rate limit
-        wait = _last_write[0] + WRITE_GAP - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        _last_write[0] = time.monotonic()
+        _pace()
     r = subprocess.run(["gh", *args], capture_output=True, text=True)
     if check and r.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args)[:200]}: {r.stderr.strip()}")
@@ -80,8 +77,15 @@ def project(conf, slug):
 
 
 # --------------------------------------------------------------------------------------------------- issues
-ISSUE_FIELDS = """id number title url state stateReason closedAt updatedAt createdAt
-  author{login} milestone{title} labels(first:50){totalCount nodes{name}} comments{totalCount}"""
+_IF = "field{... on IssueFieldText{name} ... on IssueFieldSingleSelect{name} ... on IssueFieldDate{name} " \
+      "... on IssueFieldNumber{name} ... on IssueFieldMultiSelect{name}}"
+ISSUE_FIELDS = f"""id number title url state stateReason closedAt updatedAt createdAt
+  author{{login}} milestone{{title}} labels(first:50){{totalCount nodes{{name}}}} comments{{totalCount}}
+  issueFieldValues(first:30){{totalCount nodes{{__typename
+    ... on IssueFieldTextValue{{value {_IF}}} ... on IssueFieldSingleSelectValue{{name {_IF}}}
+    ... on IssueFieldDateValue{{value {_IF}}} ... on IssueFieldNumberValue{{value {_IF}}}
+    ... on IssueFieldMultiSelectValue{{value {_IF}}}}}}}"""
+API_VERSION = "2026-03-10"  # REST issue fields (docs.github.com/rest/orgs/issue-fields)
 # Field values (Status, Next step, ...) are read from the boards, not from issue.projectItems: GitHub does not list
 # a user-owned board's items on an org repo's issues (always 0). Org issue fields (tracker#415) remove this split.
 
@@ -92,6 +96,12 @@ def _flatten(node, with_body):
         raise Truncated(f"#{node['number']} has {labels['totalCount']} labels; only {len(labels['nodes'])} read")
     node["labels"] = [{"name": l["name"]} for l in labels["nodes"]]
     node["comments"] = node["comments"]["totalCount"]
+    ifv = node.pop("issueFieldValues", None) or {"totalCount": 0, "nodes": []}
+    if ifv["totalCount"] > len(ifv["nodes"]):
+        raise Truncated(f"#{node['number']} has {ifv['totalCount']} field values; only {len(ifv['nodes'])} read")
+    # Org issue fields (tracker#415): {field name: value}. Single selects give the option name.
+    node["issue_fields"] = {(v.get("field") or {}).get("name"): v.get("name", v.get("value"))
+                            for v in ifv["nodes"] if (v.get("field") or {}).get("name")}
     if not with_body:
         node.pop("body", None)
     return node
@@ -131,6 +141,47 @@ def repo_labels(repo):
         issues(states:OPEN){totalCount}}}}}"""
     pages = gh("api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={q}")
     return {n["name"]: n["issues"]["totalCount"] for p in pages for n in p["data"]["repository"]["labels"]["nodes"]}
+
+
+# -------------------------------------------------------------------------------------------- issue fields
+def org_fields(org):
+    """{field name: {"id": int, "type": data_type, "options": [names]}} for the org's issue fields."""
+    return {f["name"]: {"id": f["id"], "type": f["data_type"], "options": [o["name"] for o in f.get("options") or []]}
+            for f in gh("api", "-H", f"X-GitHub-Api-Version: {API_VERSION}", f"orgs/{org}/issue-fields", "--paginate")}
+
+
+def set_issue_fields(repo, number, values, fields=None):
+    """Set org issue fields on one issue by name, e.g. {"Stage": "In progress", "Next step": "..."}. Fields not
+    named are left alone; a value of None or "" clears that field. Raises on an unknown field or option."""
+    fields = fields or org_fields(repo.split("/")[0])
+    put, clear = [], []
+    for name, value in values.items():
+        f = fields.get(name)
+        if not f:
+            raise ValueError(f"no org issue field '{name}'; known: {', '.join(sorted(fields))}")
+        if value in (None, ""):
+            clear.append(f["id"])
+            continue
+        if f["options"] and value not in f["options"]:
+            raise ValueError(f"'{value}' is not an option of {name}: {', '.join(f['options'])}")
+        put.append({"field_id": f["id"], "value": float(value) if f["type"] == "number" else str(value)})
+    hdr = ["-H", f"X-GitHub-Api-Version: {API_VERSION}"]
+    if put:
+        _pace()
+        r = subprocess.run(["gh", "api", *hdr, "-X", "POST", f"repos/{repo}/issues/{number}/issue-field-values",
+                            "--input", "-"], input=json.dumps({"issue_field_values": put}), capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"set fields on {repo}#{number}: {r.stderr.strip()}")
+    for fid in clear:
+        _pace()
+        gh("api", *hdr, "-X", "DELETE", f"repos/{repo}/issues/{number}/issue-field-values/{fid}", parse=False, check=False)
+
+
+def _pace():
+    wait = _last_write[0] + WRITE_GAP - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_write[0] = time.monotonic()
 
 
 # --------------------------------------------------------------------------------------------------- boards

@@ -5,8 +5,10 @@
 For each issue you touched:
 - **Done and verified:** close it with a comment that says what changed, where (commit, PR, deploy
   id), and how it was verified. Work that sits on a branch is not done yet: see "Finished code" below.
-- **Partly done:** comment with done / not done / exact next step. Update the `Next step` field.
-- **Waiting:** add `blocked`, set Status Blocked, and fill `Blocked on` (who or what, and since when).
+- **Partly done:** comment with done / not done / exact next step. Update the field:
+  `python3 scripts/fields.py set <repo>#<n> "Next step=<the exact next action>"`.
+- **Waiting:** add `blocked` and set `python3 scripts/fields.py set <repo>#<n> "Stage=Blocked" "Blocked on=<who or
+  what, since when>"`.
 
 In every case, rewrite the issue's `## State` section (see [start-work.md](start-work.md)) so the next agent
 needs only the body.
@@ -26,7 +28,7 @@ a finished code task by hand. The pull request does both:
 1. Push the branch and open a pull request. Put `Closes Intently-app/tracker#<n>` in its description
    and add the label `auto:merge`.
 2. Comment on the issue with what changed, the commit, the pull request and the test result. Leave it
-   open, Status In progress, `Next step`: "merges itself when checks pass".
+   open, Stage In progress, `Next step`: "merges itself when checks pass".
 3. When the pull request's checks pass it merges itself, and the merge closes the issue with a comment
    pointing at the merge commit.
 
