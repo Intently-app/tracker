@@ -17,8 +17,13 @@ PRIVATE_CONF_PATH = os.path.join(ROOT, "projects.private.json")
 LIFECYCLES = ("active", "paused", "archived")
 
 WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit")}
-WRITE_GAP = float(os.environ.get("BOARDS_WRITE_GAP", "0.9"))  # seconds; GitHub's secondary limit is ~80 writes a minute
+# GitHub's secondary limits on content-creating requests: about 80 a minute AND about 500 an hour. A big sync or
+# backfill passes the hourly one quickly (2026-12-03: ~1,200 writes in an hour locked the account's GraphQL for
+# about 30 minutes), so writes are spaced and also budgeted per rolling hour.
+WRITE_GAP = float(os.environ.get("BOARDS_WRITE_GAP", "0.9"))  # seconds between writes
+WRITES_PER_HOUR = int(os.environ.get("HUB_WRITES_PER_HOUR", "400"))  # stays under ~500, leaving room for agents
 _last_write = [0.0]
+_write_times = []
 
 
 class Truncated(RuntimeError):
@@ -178,10 +183,19 @@ def set_issue_fields(repo, number, values, fields=None):
 
 
 def _pace():
-    wait = _last_write[0] + WRITE_GAP - time.monotonic()
+    now = time.monotonic()
+    while _write_times and now - _write_times[0] > 3600:
+        _write_times.pop(0)
+    if len(_write_times) >= WRITES_PER_HOUR:
+        wait = 3600 - (now - _write_times[0]) + 1
+        print(f"  (hourly write budget of {WRITES_PER_HOUR} reached; waiting {wait / 60:.0f} min)", flush=True)
+        time.sleep(wait)
+        return _pace()
+    wait = _last_write[0] + WRITE_GAP - now
     if wait > 0:
         time.sleep(wait)
     _last_write[0] = time.monotonic()
+    _write_times.append(_last_write[0])
 
 
 # --------------------------------------------------------------------------------------------------- boards
