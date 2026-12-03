@@ -1,0 +1,11 @@
+# Shape of feature work
+
+- A **feature** is a parent issue: the user-facing outcome and its overall **Done when**. It has `project:*` and
+  `area:feature`, and no platform label. It is never closed by a pull request.
+- Each platform gets a **sub-issue**, with one `platform:*` label and its own `## Done when` list of checkable
+  criteria: a behaviour, plus where to see it. "`FooTest` covers X" or "screen Y shows Z in light and dark" works.
+  "Works" doesn't. Docs get their own sub-issue (`area:docs`). Link sub-issues with
+  `gh api -X POST repos/Intently-app/tracker/issues/<parent>/sub_issues -F sub_issue_id=<id of the sub-issue>`.
+- **Device checks** and **releases** are separate `needs:human` issues ("Related to #parent"), not sub-issues,
+  so they never hold the feature open.
+- The parent closes itself when its last sub-issue closes (gate.sh's roll-up).

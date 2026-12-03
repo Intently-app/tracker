@@ -1,5 +1,5 @@
 {
-  "_comment": "One board per project (tracker#281). scripts/boards.py reads this; `boards.py new <slug> <Name>` adds an entry. Issues carry the label project:<slug>; chores carry `chore` and stay off every board.",
+  "_comment": "The registry (tracker#281, #414). One entry per project: label project:<slug>, its board, its code repos and its lifecycle (active, paused, archived). Membership is the label alone. scripts/registry_check.py checks this file against the repo's labels; `boards.py new <slug> <Name>` adds an entry. Chores carry `chore` and stay off every board.",
   "owner": "Fa-d",
   "repo": "Intently-app/tracker",
   "hub": 2,
@@ -17,11 +17,7 @@
         "Intently-app/intently",
         "Intently-app/respite-docs"
       ],
-      "issues": [
-        44,
-        241,
-        242
-      ]
+      "lifecycle": "active"
     },
     {
       "slug": "hisab",
@@ -29,18 +25,7 @@
       "label": "project:hisab",
       "board": 4,
       "repos": [],
-      "issues": [
-        70,
-        72,
-        90,
-        92,
-        97,
-        117,
-        120
-      ],
-      "title_keywords": [
-        "hisab"
-      ]
+      "lifecycle": "active"
     },
     {
       "slug": "platform",
@@ -48,17 +33,17 @@
       "label": "project:platform",
       "board": 6,
       "repos": [],
-      "issues": [
-        85,
-        95,
-        176,
-        279,
-        280,
-        281,
-        282,
-        283,
-        284
-      ]
+      "lifecycle": "active"
+    },
+    {
+      "slug": "qiraat",
+      "name": "Qira'at",
+      "label": "project:qiraat",
+      "board": 7,
+      "repos": [
+        "Intently-app/qiraat"
+      ],
+      "lifecycle": "active"
     }
   ]
 }

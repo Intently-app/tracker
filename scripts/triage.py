@@ -5,25 +5,28 @@ Set repo secrets LLM_BASE_URL, LLM_API_KEY and the workflow input `model`. Free 
   OpenRouter: https://openrouter.ai/api/v1                              model <any ':free' model>
   Groq:       https://api.groq.com/openai/v1                            model llama-3.3-70b-versatile
 """
-import json, os, subprocess, urllib.error, urllib.request
+import json, os, subprocess, sys, urllib.error, urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from hublib import issues as all_issues  # noqa: E402
 
 repo, model, scope = os.environ["REPO"], os.environ["MODEL"], os.environ.get("SCOPE", "all")
+proj = os.environ.get("PROJECT", "all")  # one project at a time keeps the prompt small as projects grow
 base, key = os.environ["LLM_BASE_URL"].rstrip("/"), os.environ["LLM_API_KEY"]
-args = ["gh", "issue", "list", "-R", repo, "--state", "open", "--limit", "300", "--json", "number,title,labels,milestone,body,author"]
-if scope != "all":
-    args += ["--milestone", scope]
 # The repo is public: only the owner's and the bots' issues reach the LLM (anyone else's text could carry
 # instructions). OWNERS: comma-separated logins, default the repo owner account.
 owners = {o.strip().lower() for o in os.environ.get("OWNERS", "Fa-d").split(",") if o.strip()}
 def trusted(i):
     login = ((i.get("author") or {}).get("login") or "").lower()
     return login in owners or login.endswith("[bot]") or login.startswith("app/")
-issues = [i for i in json.loads(subprocess.check_output(args))
-          if trusted(i) and not any(l["name"] == "digest" for l in i["labels"])]
+issues = [i for i in all_issues(repo, states=("OPEN",), labels=None if proj == "all" else [f"project:{proj}"], with_body=True)
+          if trusted(i) and not any(l["name"] in ("digest", "metrics-digest") for l in i["labels"])
+          and (scope == "all" or (i["milestone"] or {}).get("title") == scope)]
 tasks = [{"n": i["number"], "title": i["title"], "labels": [l["name"] for l in i["labels"]],
           "quarter": (i["milestone"] or {}).get("title"), "body": (i["body"] or "")[:600]} for i in issues]
-rules = open("AGENTS.md").read().split("## Prioritising (any LLM)")[1]
+rules = open("runbooks/triage.md").read().split("# Prioritising (any LLM)")[1]
 
+print(f"{len(tasks)} task(s), prompt about {len(json.dumps(tasks)) // 4} tokens", file=sys.stderr)
 prompt = (f"You triage a solo developer's task list. Rules:{rules}\n"
           "Return a markdown table: #, title, impact, urgency, effort, suggested priority, suggested quarter, one-line reason. "
           "Then list the 5 tasks to do next, in order, and any tasks that should be merged or split.\n\n"
@@ -39,5 +42,5 @@ try:
     answer = json.loads(raw)["choices"][0]["message"]["content"]
 except (ValueError, KeyError, IndexError):
     raise SystemExit(f"Unexpected the LLM API response: {raw[:500]!r}")
-subprocess.run(["gh", "issue", "create", "-R", repo, "--label", "digest", "--title", f"Triage suggestions ({model}, {scope})",
+subprocess.run(["gh", "issue", "create", "-R", repo, "--label", "digest", "--title", f"Triage suggestions ({model}, {proj}, {scope})",
                 "--body", answer + "\n\n_Suggestions only. Apply the ones you agree with on the board._"], check=True)
