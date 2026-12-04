@@ -39,11 +39,12 @@ Never list or read every issue, and never load another project's issues.
 - Never do anything labelled `needs:human` yourself; write the exact steps for the owner in a comment.
 - Agents never merge and never close a finished code task by hand; the pull request does both.
 - Never set `LOCAL_CI_SKIP_VERIFY`; it is the owner's override.
-- Reference tasks with the full form `Intently-app/tracker#<n>` (it works across accounts).
+- Reference tasks with the full form `<issue repo>#<n>`, e.g. `Intently-app/qiraat#21` (it works across repos).
 
 ## Where things are
 
-Tasks are issues in `Intently-app/tracker` (pipeline docs/design/changelog chores: `Intently-app/respite-docs`).
+Tasks are issues in each project's **issue repo** (`issue_repo` in `projects.json`; `Intently-app/tracker` for a
+project without one; pipeline docs/design/changelog chores: `Intently-app/respite-docs`). `state.py <slug>` names it.
 Label `project:<slug>` (required) puts an issue on its project's board; the **Hub**
 (`gh project view 1 --owner Intently-app --web`) shows everything. Fields live **on the issue** (org issue fields;
 boards only show them), read and set with `python3 scripts/fields.py get|set <repo>#<n> "Name=value"`: `Stage`

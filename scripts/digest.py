@@ -12,16 +12,26 @@ from hublib import issues, labels_of, load_conf  # noqa: E402
 
 repo = os.environ["REPO"]
 conf = load_conf(private=False)
-rows = [i for i in issues(repo, states=("OPEN",)) if not labels_of(i) & {"digest", "metrics-digest"}]
+# The tracker plus every public project's own issue repo (tracker#416); each issue is tagged with its project.
+repos = [repo] + sorted({p["issue_repo"] for p in conf["projects"] if p.get("issue_repo")} - {repo})
+by_repo = {p["issue_repo"]: p["label"] for p in conf["projects"] if p.get("issue_repo")}
+rows = []
+for r in repos:
+    for i in issues(r, states=("OPEN",)):
+        if r in by_repo and by_repo[r] not in labels_of(i):
+            i["labels"].append({"name": by_repo[r]})
+        i["ref"] = "#" + str(i["number"]) if r == repo else f"{r}#{i['number']}"
+        rows.append(i)
+rows = [i for i in rows if not labels_of(i) & {"digest", "metrics-digest"}]
 has = lambda i, n: n in labels_of(i)  # noqa: E731
 stale_before = datetime.now(timezone.utc) - timedelta(days=14)
-line = lambda i: f"- #{i['number']} {i['title']} ({(i['milestone'] or {}).get('title', 'no quarter')})"  # noqa: E731
+line = lambda i: f"- {i['ref']} {i['title']} ({(i['milestone'] or {}).get('title', 'no quarter')})"  # noqa: E731
 
 print(f"{len(rows)} open tasks.\n")
 print("## By project")
 for p in conf["projects"]:
     mine = [i for i in rows if has(i, p["label"])]
-    if p["lifecycle"] == "archived" or (p.get("issue_repo") and not mine):
+    if p["lifecycle"] == "archived":
         continue
     print(f"- **{p['name']}**: {len(mine)} open · needs:human {sum(has(i, 'needs:human') for i in mine)} · "
           f"blocked {sum(has(i, 'blocked') for i in mine)} · agent:ready {sum(has(i, 'agent:ready') for i in mine)}")

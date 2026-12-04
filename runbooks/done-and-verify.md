@@ -14,7 +14,7 @@ A code task is done when its pull request has been merged **and** independently 
 
    Then it closes the sub-issue and rolls up the parent.
 
-A docs PR never closes a feature or bug issue; it writes `Refs Intently-app/tracker#<n>`. Never set
+A docs PR never closes a feature or bug issue; it writes `Refs <issue repo>#<n>`. Never set
 `LOCAL_CI_SKIP_VERIFY`; it is the owner's override.
 
 Issues that close without a PR (`needs:human` steps, decisions) close with a comment containing a line

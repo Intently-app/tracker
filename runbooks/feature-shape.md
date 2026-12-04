@@ -5,7 +5,8 @@
 - Each platform gets a **sub-issue**, with one `platform:*` label and its own `## Done when` list of checkable
   criteria: a behaviour, plus where to see it. "`FooTest` covers X" or "screen Y shows Z in light and dark" works.
   "Works" doesn't. Docs get their own sub-issue (`area:docs`). Link sub-issues with
-  `gh api -X POST repos/Intently-app/tracker/issues/<parent>/sub_issues -F sub_issue_id=<id of the sub-issue>`.
+  `gh api -X POST repos/<issue repo>/issues/<parent>/sub_issues -F sub_issue_id=<id of the sub-issue>` (the id
+  is `gh api repos/<issue repo>/issues/<n> --jq .id`; parent and sub-issue may be in different repos of the org).
 - **Device checks** and **releases** are separate `needs:human` issues ("Related to #parent"), not sub-issues,
   so they never hold the feature open.
 - The parent closes itself when its last sub-issue closes (gate.sh's roll-up).

@@ -25,7 +25,8 @@ Also file, before you stop (see [filing.md](filing.md)):
 Code is done when it is on `main`, not when the branch is pushed. Agents never merge and never close
 a finished code task by hand. The pull request does both:
 
-1. Push the branch and open a pull request. Put `Closes Intently-app/tracker#<n>` in its description
+1. Push the branch and open a pull request. Put `Closes <issue repo>#<n>` in its description
+   (just `Closes #<n>` when the issue lives in the PR's own repo)
    and add the label `auto:merge`.
 2. Comment on the issue with what changed, the commit, the pull request and the test result. Leave it
    open, Stage In progress, `Next step`: "merges itself when checks pass".
@@ -33,7 +34,7 @@ a finished code task by hand. The pull request does both:
    pointing at the merge commit.
 
 If something is left (an owner-only step, a failing check, a follow-up), write `Part of
-Intently-app/tracker#<n>` instead of `Closes`, so the merge does not close the issue. A pull request
+<issue repo>#<n>` instead of `Closes`, so the merge does not close the issue. A pull request
 that changes `.github/` never auto-merges; the owner merges it. In a repo that has no `auto:merge`
 workflow yet, open the pull request the same way and write "owner: merge" in `Next step`.
 

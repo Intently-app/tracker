@@ -5,6 +5,7 @@ instead of quietly dropping items: past a few hundred issues, truncation is the 
 """
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -26,6 +27,9 @@ _last_write = [0.0]
 _write_times = []
 
 
+TRANSIENT = re.compile(r"timed out|timeout|connection reset|EOF|HTTP 50[234]|status code: 50[234]|TLS handshake", re.I)
+
+
 class Truncated(RuntimeError):
     """A list came back shorter than GitHub says it is."""
 
@@ -33,7 +37,11 @@ class Truncated(RuntimeError):
 def gh(*args, parse=True, check=True):
     if tuple(args[:2]) in WRITES:  # pace writes so a big sync never trips the secondary rate limit
         _pace()
-    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    for attempt in range(3):  # transport errors (timeouts, resets, 502/503) are retried; every caller's write is idempotent
+        r = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if r.returncode == 0 or not TRANSIENT.search(r.stderr):
+            break
+        time.sleep(5 * (attempt + 1))
     if check and r.returncode != 0:
         raise RuntimeError(f"gh {' '.join(args)[:200]}: {r.stderr.strip()}")
     return json.loads(r.stdout) if parse and r.stdout.strip() else r.stdout
@@ -211,7 +219,19 @@ BOARD_QUERY = f"""query($owner:String!,$number:Int!,$endCursor:String){{reposito
       ... on ProjectV2ItemFieldDateValue{{date {_VALUE}}}}}}}}}}}}}}}}}}}"""
 
 
-def board_items(owner, number):
+def board_items(owner, number, tries=4):
+    """Every item on a board; see _board_items. A board that is being changed (items added or dropped, e.g. by an
+    issue transfer) can list fewer items than its count for a few seconds, so a short read is retried first."""
+    for attempt in range(tries):
+        try:
+            return _board_items(owner, number)
+        except Truncated:
+            if attempt == tries - 1:
+                raise
+            time.sleep(5 * (attempt + 1))
+
+
+def _board_items(owner, number):
     """Every item on a board as {id, content: {url}, <field name in lowercase>: value}, the shape of
     `gh project item-list`, but without item bodies (item-list fetches every body, which trips GitHub's secondary
     rate limit on big boards). Paged to the end and checked against the board's count."""
