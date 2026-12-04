@@ -9,7 +9,7 @@ With --apply, for every open issue labelled project:<slug> in the tracker:
   1. snapshot: labels, milestone, org issue fields, parent and sub-issues, boards the issue is on;
   2. GitHub's transfer itself rewrites bare "#N" in the body to "<tracker>#N", so they keep their old target (seen in
      the pilot, 2026-12-04). That is wrong where "#N" already meant the target repo (a PR there) or was not an
-     issue at all: "board #N" and "project #N" are put back as they were, and so is every ISSUE:REF in --keep. The
+     issue at all: "board #N", "gap #N" and the like (NOT_REF_WORDS) are put back as they were, and so is every ISSUE:REF in --keep. The
      dry run lists each issue's bare references ("refs") to choose from;
   3. transfer it (GraphQL transferIssue, createLabelsIfMissing) and put back its milestone (recreated in the target);
      then restore what a transfer drops (found in the pilot, 2026-12-04): sub-issue links between two moved issues,
@@ -35,7 +35,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from boards import MIRRORED_FIELDS, Board, issue_values  # noqa: E402
 from hublib import ROOT, _pace, board_items, gh, issues, load_conf, project, save_conf  # noqa: E402
 
-BARE_REF = re.compile(r"(?<![\w/#&])(?<![Bb]oard )(?<![Pp]roject )#(\d{1,5})\b(?![\w-])")
+# "#N" after these words is a number, not a reference ("board #7", "Roadmap gap #3"); restored after the move.
+NOT_REF_WORDS = "[Bb]oard|[Pp]roject|[Gg]ap|[Ss]tep|[Pp]hase|[Nn]o\\."
+BARE_REF = re.compile(r"(?<![\w/#&])(?<![Bb]oard )(?<![Pp]roject )(?<![Gg]ap )#(\d{1,5})\b(?![\w-])")
 LINKS = """query($id:ID!){node(id:$id){... on Issue{number url repository{nameWithOwner}
   parent{url} subIssues(first:100){totalCount nodes{url}} milestone{title}
   labels(first:50){nodes{name}}}}}"""
@@ -129,7 +131,7 @@ def unrewrite(repo, number, tracker, keep_refs, problems):
     """Undo GitHub's transfer rewrite where "#N" was not a tracker issue: "board/project #N" and --keep refs."""
     body = gh("api", f"repos/{repo}/issues/{number}")["body"] or ""
     t = re.escape(tracker)
-    new = re.sub(rf"\b([Bb]oard|[Pp]roject) {t}#(\d+)", r"\1 #\2", body)
+    new = re.sub(rf"\b({NOT_REF_WORDS}) {t}#(\d+)", r"\1 #\2", body)
     for ref in keep_refs:
         new = re.sub(rf"{t}#{ref}\b", f"#{ref}", new)
     if new != body:
