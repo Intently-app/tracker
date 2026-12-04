@@ -38,6 +38,13 @@ ask() { # ask "question" -> 0 for yes
   [ "$YES" = 1 ] && return 0
   local a; read -r -p "  $1 [y/N] " a; [[ "$a" =~ ^[Yy] ]]
 }
+# With no keyboard (a "!" command in an agent session, cron, a pipe) every question would read as "no".
+if [ "$YES" != 1 ] && [ ! -t 0 ]; then
+  echo "This script asks before each step, but nothing can answer here (no terminal on stdin)."
+  echo "Run it in your own terminal:   cd $(cd "$(dirname "$0")/.." && pwd) && bash migrations/respite.sh"
+  echo "or, to run every step without questions:   bash migrations/respite.sh --yes"
+  exit 2
+fi
 step() { [ "$1" -ge "$FROM" ]; }
 
 mkdir -p "$LOGS"
