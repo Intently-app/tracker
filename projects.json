@@ -45,7 +45,8 @@
       "repos": [
         "Intently-app/qiraat"
       ],
-      "lifecycle": "active"
+      "lifecycle": "active",
+      "issue_repo": "Intently-app/qiraat"
     }
   ]
 }

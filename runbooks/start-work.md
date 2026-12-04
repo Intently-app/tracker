@@ -6,9 +6,9 @@ Read [AGENTS.md](../AGENTS.md) first (trust rule, what to read and in what order
 
 1. Read the project's state, not the issue list: `python3 scripts/state.py <slug>`. Its "Selected for an agent"
    section is the queue. With no project in mind, `python3 scripts/state.py` lists every project in one line each;
-   the whole queue is `gh issue list -R Intently-app/tracker --label agent:ready --state open`.
+   the whole queue is `gh search issues --owner Intently-app --label agent:ready --state open`.
 2. If the owner asked for something specific, find its issue first:
-   `gh issue list -R Intently-app/tracker --search "<words>" --state all`. If there is none, create one before
+   `gh issue list -R <issue repo> --search "<words>" --state all` (the issue repo is in `state.py <slug>`'s header). If there is none, create one before
    starting work (see [filing.md](filing.md)).
 3. Open the one issue you will work on: `gh issue view <n> -R <repo> --json title,body`. Read its `## State`
    section first; read the comments (`--comments`) only if the State section and body leave a question open.
@@ -16,9 +16,9 @@ Read [AGENTS.md](../AGENTS.md) first (trust rule, what to read and in what order
 ## While working
 
 - Comment on the issue when you start, with what you plan to do. Remove `agent:ready`. Set its Stage (the
-  task status) to In progress: `python3 scripts/fields.py set Intently-app/tracker#<n> "Stage=In progress"`.
+  task status) to In progress: `python3 scripts/fields.py set <issue repo>#<n> "Stage=In progress"`.
 - Do the work in the repo named in `Code repo`. Reference the task in commits and PRs as
-  `Intently-app/tracker#<n>` (a full reference works across accounts).
+  `<issue repo>#<n>` (a full reference works across repos and accounts).
 - Never do anything under `needs:human` yourself. Write the exact steps for the owner in a comment.
 
 ## The `## State` section (the handoff)

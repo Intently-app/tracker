@@ -167,6 +167,7 @@ def cmd_sync(conf, apply):
     org = conf["repo"].split("/")[0]
     org_hub = Board(org, conf["org_hub"]) if conf.get("org_hub") else None
     by_label = {p["label"]: p["slug"] for p in conf["projects"]}
+    issue_repos = {p["slug"]: p["issue_repo"] for p in conf["projects"] if p.get("issue_repo") and p["issue_repo"] != conf["repo"]}
     stats = {"added": 0, "removed": 0, "mirrored": 0, "failed": 0}
     unlabelled = []
 
@@ -183,6 +184,8 @@ def cmd_sync(conf, apply):
         url, lab = i["url"], labels_of(i)
         chore = "chore" in lab
         want = {by_label[l] for l in lab if l in by_label}
+        repo = "/".join(url.split("/")[3:5])
+        want |= {s for s, r in issue_repos.items() if r == repo}  # a project's own issue repo: every issue is its
         if not want and not chore and i["state"] == "OPEN":
             unlabelled.append(i)
         for slug, b in boards.items():
@@ -253,9 +256,10 @@ def cmd_close_audit(conf, days, apply):
       comments(last:20){nodes{body}}
       timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{...on ClosedEvent{closer{__typename
         ...on PullRequest{number repository{nameWithOwner} comments(last:50){nodes{body}}}}}}}}}}"""
-    owner, name = conf["repo"].split("/")
     flagged = []
-    for i in all_issues(conf["repo"]):
+    repos = [conf["repo"]] + sorted({p["issue_repo"] for p in conf["projects"] if p.get("issue_repo")} - {conf["repo"]})
+    for repo, i in ((r, i) for r in repos for i in all_issues(r)):
+        owner, name = repo.split("/")
         if i["state"] != "CLOSED" or i["stateReason"] in ("NOT_PLANNED", "DUPLICATE"):
             continue
         if not i["closedAt"] or datetime.fromisoformat(i["closedAt"].replace("Z", "+00:00")) < since:
@@ -268,18 +272,18 @@ def cmd_close_audit(conf, days, apply):
         closer = (issue["timelineItems"]["nodes"] or [{}])[0].get("closer") or {}
         ok, why = False, "closed by hand with no 'Verified:' line"
         if closer.get("__typename") == "PullRequest":
-            ref = f"{conf['repo']}#{i['number']}"
+            ref = f"{repo}#{i['number']}"
             marks = [m for c in closer["comments"]["nodes"] for m in VERIFY_MARK.findall(c["body"])]
             ok = ref in marks
             why = f"closed by {closer['repository']['nameWithOwner']}#{closer['number']} with no verifier PASS for it"
         if not ok and any(re.search(r"^\**Verified:", c["body"], re.M) for c in issue["comments"]["nodes"]):
             ok = True
         if not ok:
-            flagged.append((i, why))
-    for i, why in flagged:
-        print(f"#{i['number']:<4} {why}: {i['title'][:70]}")
+            flagged.append((repo, i, why))
+    for repo, i, why in flagged:
+        print(f"{repo}#{i['number']:<4} {why}: {i['title'][:70]}")
         if apply:
-            gh("issue", "edit", str(i["number"]), "-R", conf["repo"], "--add-label", "needs:verify", parse=False)
+            gh("issue", "edit", str(i["number"]), "-R", repo, "--add-label", "needs:verify", parse=False)
     print(f"\n{len(flagged)} closed issue(s) in the last {days} days {'flagged' if apply else 'to flag'} needs:verify")
 
 

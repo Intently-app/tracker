@@ -8,7 +8,7 @@ Set repo secrets LLM_BASE_URL, LLM_API_KEY and the workflow input `model`. Free 
 import json, os, subprocess, sys, urllib.error, urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hublib import issues as all_issues  # noqa: E402
+from hublib import issues as all_issues, load_conf  # noqa: E402
 
 repo, model, scope = os.environ["REPO"], os.environ["MODEL"], os.environ.get("SCOPE", "all")
 proj = os.environ.get("PROJECT", "all")  # one project at a time keeps the prompt small as projects grow
@@ -19,7 +19,11 @@ owners = {o.strip().lower() for o in os.environ.get("OWNERS", "Fa-d").split(",")
 def trusted(i):
     login = ((i.get("author") or {}).get("login") or "").lower()
     return login in owners or login.endswith("[bot]") or login.startswith("app/")
-issues = [i for i in all_issues(repo, states=("OPEN",), labels=None if proj == "all" else [f"project:{proj}"], with_body=True)
+if proj != "all":  # a project with its own issue repo (tracker#416) is triaged there, every issue in it
+    _p = next((p for p in load_conf(private=False)["projects"] if p["slug"] == proj), {})
+    if _p.get("issue_repo"):
+        repo = _p["issue_repo"]
+issues = [i for i in all_issues(repo, states=("OPEN",), labels=None if proj == "all" or repo != os.environ["REPO"] else [f"project:{proj}"], with_body=True)
           if trusted(i) and not any(l["name"] in ("digest", "metrics-digest") for l in i["labels"])
           and (scope == "all" or (i["milestone"] or {}).get("title") == scope)]
 tasks = [{"n": i["number"], "title": i["title"], "labels": [l["name"] for l in i["labels"]],
