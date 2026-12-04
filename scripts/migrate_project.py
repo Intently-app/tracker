@@ -17,7 +17,10 @@ With --apply, for every open issue labelled project:<slug> in the tracker:
   4. re-read the moved issue and compare with the snapshot; check the old URL redirects.
 Then it enables issues on the target if needed, writes migrations/<slug>.json (old -> new, public projects only),
 prints the report and sets issue_repo in projects.json (public projects). Exit 1 if anything did not match.
-Closed issues stay in the tracker. Writes are paced by hublib (per second and per hour). The snapshot and each move
+Open pull requests in the project's code repos (projects.json "repos") that name a moved issue by its old reference
+("Closes Intently-app/tracker#N") get it rewritten to the new one: GitHub's GraphQL (which gate.sh reads issues
+with) cannot find a moved issue by its old number. A verifier PASS marker names the old reference, so such a PR is
+told that it needs re-verifying. Closed issues stay in the tracker. Writes are paced by hublib (per second and per hour). The snapshot and each move
 are saved to state/migrate-<slug>.json as they happen, so a run that stops part way can be finished with --resume.
 """
 import json
@@ -137,6 +140,37 @@ def unrewrite(repo, number, tracker, keep_refs, problems):
             problems.append(f"{repo}#{number}: restoring bare references failed: {r.stderr.strip()}")
 
 
+def fix_prs(conf, p, mapping, problems):
+    """Rewrite old references to moved issues in the open PRs of the project's code repos."""
+    tracker = conf["repo"]
+    old_to_new = {}
+    for old, new in mapping.items():
+        n_old = old.rstrip("/").split("/")[-1]
+        repo_new = "/".join(new.split("/")[3:5])
+        old_to_new[n_old] = f"{repo_new}#{new.rstrip('/').split('/')[-1]}"
+    ref = re.compile(rf"(?:{re.escape(tracker)}#|https://github\.com/{re.escape(tracker)}/issues/)(\d+)\b")
+    for repo in p.get("repos", []):
+        for pr in gh("pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,body,url"):
+            body = pr["body"] or ""
+            hit = {m.group(1) for m in ref.finditer(body) if m.group(1) in old_to_new}
+            if not hit:
+                continue
+            new_body = ref.sub(lambda m: old_to_new.get(m.group(1), m.group(0)), body)
+            _pace()
+            r = subprocess.run(["gh", "pr", "edit", str(pr["number"]), "-R", repo, "--body-file", "-"],
+                               input=new_body, capture_output=True, text=True)
+            if r.returncode:
+                problems.append(f"{pr['url']}: could not rewrite references: {r.stderr.strip()}")
+                continue
+            moved = ", ".join(f"{tracker}#{n} -> {old_to_new[n]}" for n in sorted(hit, key=int))
+            note = (f"The issue(s) this PR names moved to their project's issue repo (Intently-app/tracker#416): {moved}. "
+                    "I updated the description. A verifier report on this PR names the old reference, so the verifier "
+                    "has to run again for the new one before gate.sh will merge.")
+            _pace()
+            gh("pr", "comment", str(pr["number"]), "-R", repo, "--body", note, parse=False, check=False)
+            print(f"rewrote {pr['url']}: {moved}")
+
+
 def redirects(old_url, new_url):
     r = subprocess.run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", old_url],
                        capture_output=True, text=True)
@@ -212,6 +246,7 @@ def main(argv):
 def finish(conf, p, target, before, mapping, problems):
     slug = p["slug"]
     restore(conf, p, target, before, mapping)
+    fix_prs(conf, p, mapping, problems)
 
     # ---- verify: re-read every moved issue and compare with its snapshot (board listings lag writes by seconds)
     time.sleep(15)

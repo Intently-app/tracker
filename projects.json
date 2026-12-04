@@ -26,8 +26,13 @@
       "name": "Hisab",
       "label": "project:hisab",
       "board": 4,
-      "repos": [],
-      "lifecycle": "active"
+      "repos": [
+        "Intently-app/hisab",
+        "Intently-app/hisab-android",
+        "Intently-app/hisab-ios"
+      ],
+      "lifecycle": "active",
+      "issue_repo": "Intently-app/hisab-tracker"
     },
     {
       "slug": "platform",
