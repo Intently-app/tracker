@@ -136,17 +136,22 @@ def portfolio(conf):
     """One line per project, from one issue listing per issue repo."""
     by_repo = {}
     lines = ["# Projects (one line each; details: python3 scripts/state.py <slug>)", ""]
+    paused = []
     for p in conf["projects"]:
-        if p["lifecycle"] == "archived":
+        if p["lifecycle"] != "active":
+            if p["lifecycle"] == "paused":
+                paused.append(p["slug"])
             continue
         repo = p.get("issue_repo") or conf["repo"]
         if repo not in by_repo:
             by_repo[repo] = issues(repo, states=("OPEN",))
         rows = [i for i in by_repo[repo] if not labels_of(i) & SKIP and (p.get("issue_repo") or p["label"] in labels_of(i))]
         n = lambda lab: sum(lab in labels_of(i) for i in rows)  # noqa: E731
-        lines.append(f"- **{p['slug']}** {p['name']}{' (paused)' if p['lifecycle'] == 'paused' else ''}: {len(rows)} open · "
+        lines.append(f"- **{p['slug']}** {p['name']}: {len(rows)} open · "
                      f"agent:ready {n('agent:ready')} · blocked {n('blocked')} · needs:human {n('needs:human')} · "
                      f"bugs {n('bug')} · {repo}")
+    if paused:
+        lines.append(f"- Paused (no workflows, not reconciled): {', '.join(paused)}")
     return "\n".join(lines) + "\n"
 
 

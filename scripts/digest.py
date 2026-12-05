@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hublib import issues, labels_of, load_conf  # noqa: E402
+from hygiene import report as hygiene_report  # noqa: E402
 
 repo = os.environ["REPO"]
 conf = load_conf(private=False)
@@ -31,10 +32,13 @@ print(f"{len(rows)} open tasks.\n")
 print("## By project")
 for p in conf["projects"]:
     mine = [i for i in rows if has(i, p["label"])]
-    if p["lifecycle"] == "archived":
+    if p["lifecycle"] != "active":
         continue
     print(f"- **{p['name']}**: {len(mine)} open · needs:human {sum(has(i, 'needs:human') for i in mine)} · "
           f"blocked {sum(has(i, 'blocked') for i in mine)} · agent:ready {sum(has(i, 'agent:ready') for i in mine)}")
+paused = [p["name"] for p in conf["projects"] if p["lifecycle"] == "paused"]
+if paused:
+    print(f"- Paused: {', '.join(paused)}")
 print()
 sections = [
     ("Waiting on you (needs:human)", [i for i in rows if has(i, "needs:human")]),
@@ -47,3 +51,4 @@ for name, group in sections:
     print(f"## {name} ({len(group)})")
     print("\n".join(map(line, group)) or "- none")
     print()
+print(hygiene_report(conf), end="")
