@@ -13,7 +13,7 @@ label, which only the owner can set.
 
 ## Read little, in this order (stop as soon as you know enough)
 
-1. **The registry**: `projects.json` (one entry per project: label, board, code repos, lifecycle).
+1. **The registry**: `projects.json` (one entry per project: label, issue repo, code repos, lifecycle).
 2. **The project's state**: `python3 scripts/state.py <slug>` (about 1.5k tokens: open work by Status with next
    steps, blocked, owner-only, selected, recently closed). `python3 scripts/state.py` gives one line per project.
 3. **One issue's body**, starting at its `## State` section: `gh issue view <n> -R <repo> --json title,body`.
@@ -45,9 +45,9 @@ Never list or read every issue, and never load another project's issues.
 
 Tasks are issues in each project's **issue repo** (`issue_repo` in `projects.json`; `Intently-app/tracker` for a
 project without one; pipeline docs/design/changelog chores: `Intently-app/respite-docs`). `state.py <slug>` names it.
-Label `project:<slug>` (required) puts an issue on its project's board; the **Hub**
-(`gh project view 1 --owner Intently-app --web`) shows everything. Fields live **on the issue** (org issue fields;
-boards only show them), read and set with `python3 scripts/fields.py get|set <repo>#<n> "Name=value"`: `Stage`
+Label `project:<slug>` (required in the tracker). A workflow puts every issue on the **Hub**
+(`gh project view 1 --owner Intently-app --web`) as it is opened. Fields live **on the issue** (org issue fields;
+the Hub only shows them), read and set with `python3 scripts/fields.py get|set <repo>#<n> "Name=value"`: `Stage`
 (the task status: Todo, In progress, Blocked, Done; GitHub reserves "Status"), `Priority` (P0 urgent … P3 someday),
 `Size` (S days, M 1–3 weeks, L month+), `Quarter` (`Q4-2026`, `Q1-2027`, …), `Code repo`, `Blocked on`,
 `Next step`. Labels: `platform:*`, `area:*`, `bug`, `blocked`, `needs:human` (owner-only steps), `agent:ready`

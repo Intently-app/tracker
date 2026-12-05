@@ -1,0 +1,34 @@
+# Nightly safety net (tracker#417). Issue events keep the Hub current; this catches what an event missed, for the
+# public projects only (this repo's Actions logs are public; the private project is reconciled by the owner's local
+# sweep). Then close-audit flags closes without a verified PR or a "Verified:" line.
+name: Hub nightly
+on:
+  schedule: [{cron: "40 3 * * *"}]
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: App configured?
+        id: cfg
+        env: {ID: "${{ secrets.HUB_APP_ID }}"}
+        run: |
+          if [ -z "$ID" ]; then echo "::warning::HUB_APP_ID is not set (scripts/create_hub_app.py); nothing done"; echo ok=false >> "$GITHUB_OUTPUT"; else echo ok=true >> "$GITHUB_OUTPUT"; fi
+      - id: app
+        if: steps.cfg.outputs.ok == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.HUB_APP_ID }}
+          private-key: ${{ secrets.HUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - name: Reconcile the org Hub
+        if: steps.cfg.outputs.ok == 'true'
+        env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
+        run: python3 scripts/boards.py sync --apply
+      - name: Close-audit (last 2 days)
+        if: steps.cfg.outputs.ok == 'true'
+        env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
+        run: python3 scripts/boards.py close-audit --days 2 --apply

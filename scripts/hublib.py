@@ -51,11 +51,13 @@ def gh(*args, parse=True, check=True):
 def private_registry(conf):
     """Client projects: the local projects.private.json if there is one, else the same file in the private repo
     conf["private_registry"]. Without access (CI's token, anyone else) this is empty, so only public projects show."""
+    if os.environ.get("HUB_PUBLIC_ONLY"):  # public Actions logs: never load private projects, from anywhere
+        return []
     if os.path.exists(PRIVATE_CONF_PATH):
         with open(PRIVATE_CONF_PATH) as f:
             return json.load(f).get("projects", [])
     repo = conf.get("private_registry")
-    if not repo or os.environ.get("HUB_PUBLIC_ONLY"):
+    if not repo:
         return []
     r = subprocess.run(["gh", "api", f"repos/{repo}/contents/projects.private.json",
                         "-H", "Accept: application/vnd.github.raw+json"], capture_output=True, text=True)

@@ -6,7 +6,7 @@
                                 priority (each with its Next step), closed in the last 7 days
   state.py --all --write        write state/<slug>.md for every active project (state/ is not committed)
 
-The output is built from the issues and the project's board on every run, so it is never stale. It stays under
+The output is built from the issues and their org issue fields on every run, so it is never stale. It stays under
 --cap characters (default 6000, about 1.5k tokens): when it would not fit, the lowest-priority Todo items go first
 and are replaced by a line saying how many were left out and how to list them.
 """
@@ -16,7 +16,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hublib import ROOT, board_items, issues, labels_of, load_conf, project  # noqa: E402
+from hublib import ROOT, issues, labels_of, load_conf, project  # noqa: E402
 
 DEFAULT_CAP = 6000
 SKIP = {"chore", "digest", "metrics-digest"}
@@ -46,19 +46,9 @@ def project_issues(conf, p, since=None):
     return repo, [i for i in out if not labels_of(i) & SKIP]
 
 
-def board_fields(conf, p):
-    """{issue url: {Status, Priority, Size, Next step, Blocked on}} from the project's board."""
-    out = {}
-    for it in board_items(conf["owner"], p["board"]):
-        url = (it.get("content") or {}).get("url")
-        if url:
-            out[url] = {k: it.get(k.lower()) for k in ("Status", "Priority", "Size", "Next step", "Blocked on")}
-    return out
-
-
 def from_issue(i):
-    """Org issue fields (tracker#415) win over board fields. Stage is the issue field for Status ("Status" is a
-    reserved name for issue fields)."""
+    """The issue's org fields (tracker#415) under the names state.py uses. Stage is the issue field for Status
+    ("Status" is a reserved name for issue fields)."""
     v = {("Status" if k == "Stage" else k): val for k, val in i.get("issue_fields", {}).items() if val not in (None, "")}
     return {k: v[k] for k in ("Status", "Priority", "Size", "Next step", "Blocked on") if k in v}
 
@@ -90,8 +80,7 @@ def line(i, f, note_field="Next step"):
 def render(conf, p, cap=DEFAULT_CAP, days=7):
     since = datetime.now(timezone.utc) - timedelta(days=days)
     repo, items = project_issues(conf, p, since)
-    fields = board_fields(conf, p)
-    f = lambda i: {**fields.get(i["url"], {}), **from_issue(i)}  # noqa: E731
+    f = from_issue  # fields live on the issues (org issue fields, tracker#415)
     open_ = [i for i in items if i["state"] == "OPEN"]
     closed = sorted((i for i in items if i["state"] == "CLOSED"), key=lambda i: i["closedAt"], reverse=True)
     groups = {k: [] for k in ("selected", "progress", "blocked", "owner", "todo")}
@@ -107,7 +96,7 @@ def render(conf, p, cap=DEFAULT_CAP, days=7):
             f"{len(open_)} open ({', '.join(f'{k} {counts[k]}' for k in ['P0', 'P1', 'P2', 'P3', 'none'] if counts[k])}) · "
             f"selected {len(groups['selected'])} · in progress {len(groups['progress'])} · blocked {len(groups['blocked'])} · "
             f"owner {len(groups['owner'])} · closed in {days} days {len(closed)}",
-            f"Issues: {repo} ({'all' if p.get('issue_repo') else 'label ' + p['label']}) · board #{p['board']} · "
+            f"Issues: {repo} ({'all' if p.get('issue_repo') else 'label ' + p['label']}) · "
             f"code: {', '.join(p.get('repos') or []) or '-'}",
             "Read one issue: gh issue view <n> " + f"-R {repo} --json title,body  (its ## State section first)"]
 
@@ -157,7 +146,7 @@ def portfolio(conf):
         n = lambda lab: sum(lab in labels_of(i) for i in rows)  # noqa: E731
         lines.append(f"- **{p['slug']}** {p['name']}{' (paused)' if p['lifecycle'] == 'paused' else ''}: {len(rows)} open · "
                      f"agent:ready {n('agent:ready')} · blocked {n('blocked')} · needs:human {n('needs:human')} · "
-                     f"bugs {n('bug')} · board #{p['board']}")
+                     f"bugs {n('bug')} · {repo}")
     return "\n".join(lines) + "\n"
 
 

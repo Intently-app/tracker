@@ -1,0 +1,9 @@
+# Keeps this repo's issues on the org Hub and their Stage in step; acknowledges agent:ready (tracker#417).
+name: Hub
+on:
+  issues: {types: [opened, reopened, closed, labeled, transferred]}
+permissions: {issues: read}
+jobs:
+  hub:
+    uses: Intently-app/.github/.github/workflows/hub-issue.yml@main
+    secrets: inherit
