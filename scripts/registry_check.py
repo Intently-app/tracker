@@ -18,7 +18,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hublib import LIFECYCLES, issues, labels_of, load_conf, repo_labels  # noqa: E402
 
-REQUIRED = ("slug", "name", "label", "board", "lifecycle")
+REQUIRED = ("slug", "name", "label", "lifecycle")  # "board" retired with the user-owned boards (tracker#417)
 UNPROJECTED_OK = {"digest", "metrics-digest", "chore"}
 
 
@@ -36,7 +36,7 @@ def check_structure(conf):
             errors.append(f"{name}: label is '{p.get('label')}', expected 'project:{p.get('slug')}'")
         if p.get("lifecycle") not in LIFECYCLES:
             errors.append(f"{name}: lifecycle '{p.get('lifecycle')}' is not one of {', '.join(LIFECYCLES)}")
-        if not isinstance(p.get("board"), int):
+        if "board" in p and not isinstance(p["board"], int):
             errors.append(f"{name}: board must be a project number")
         for r in p.get("repos", []) + ([p["issue_repo"]] if p.get("issue_repo") else []):
             if not re.fullmatch(r"[\w.-]+/[\w.-]+", r):
@@ -46,7 +46,7 @@ def check_structure(conf):
                 errors.append(f"{name}: '{k}' is retired; membership is the label {p.get('label')}")
         if name in seen_slugs:
             errors.append(f"{name}: slug used twice")
-        if p.get("board") in seen_boards:
+        if p.get("board") is not None and p.get("board") in seen_boards:
             errors.append(f"{name}: board #{p.get('board')} used by another project")
         seen_slugs.add(name)
         seen_boards.add(p.get("board"))

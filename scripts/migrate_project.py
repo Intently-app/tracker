@@ -12,8 +12,7 @@ With --apply, for every open issue labelled project:<slug> in the tracker:
      issue at all: "board #N", "gap #N" and the like (NOT_REF_WORDS) are put back as they were, and so is every ISSUE:REF in --keep. The
      dry run lists each issue's bare references ("refs") to choose from;
   3. transfer it (GraphQL transferIssue, createLabelsIfMissing) and put back its milestone (recreated in the target);
-     then restore what a transfer drops (found in the pilot, 2026-12-04): sub-issue links between two moved issues,
-     and membership of user-owned boards (the org Hub keeps the item; a user's boards lose it), with its fields;
+     then restore what a transfer drops (found in the pilot, 2026-12-04): sub-issue links between two moved issues;
   4. re-read the moved issue and compare with the snapshot; check the old URL redirects.
 Then it enables issues on the target if needed, writes migrations/<slug>.json (old -> new, public projects only),
 prints the report and sets issue_repo in projects.json (public projects). Exit 1 if anything did not match.
@@ -32,7 +31,6 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from boards import MIRRORED_FIELDS, Board, issue_values  # noqa: E402
 from hublib import ROOT, _pace, board_items, gh, issues, load_conf, project, save_conf  # noqa: E402
 
 # "#N" after these words is a number, not a reference ("board #7", "Roadmap gap #3"); restored after the move.
@@ -51,10 +49,8 @@ def links(node_id):
 
 
 def membership(conf, p):
-    """{board name: set of issue node urls} for the boards an issue of this project can be on."""
-    boards = {"project board": (conf["owner"], p["board"]), "Hub": (conf["owner"], conf["hub"])}
-    if conf.get("org_hub"):
-        boards["org Hub"] = (conf["repo"].split("/")[0], conf["org_hub"])
+    """{board name: {item id: issue url}} for the org Hub (the user-owned boards retired in tracker#417)."""
+    boards = {"org Hub": (conf["repo"].split("/")[0], conf["org_hub"])} if conf.get("org_hub") else {}
     return {name: {it["id"]: (it.get("content") or {}).get("url") for it in board_items(*spec)}
             for name, spec in boards.items()}
 
@@ -93,7 +89,8 @@ def transfer(node_id, repo_id):
 
 
 def restore(conf, p, target, before, mapping):
-    """Put back what a transfer drops: sub-issue links whose two ends both moved, and user-board items."""
+    """Put back what a transfer drops: sub-issue links whose two ends both moved. (A transfer also dropped items
+    from user-owned boards; those retired in tracker#417, and the org Hub keeps its items.)"""
     remap = lambda u: mapping.get(u, u)  # noqa: E731
     moved = {x["url"]: x for x in issues(target, states=("OPEN",))}
     for snap in before.values():
@@ -108,38 +105,6 @@ def restore(conf, p, target, before, mapping):
             _pace()
             gh("api", "-X", "POST", f"repos/{prepo}/issues/{pnum}/sub_issues", "-F", f"sub_issue_id={child_id}", parse=False)
             print(f"re-linked {new} under {parent}")
-    user_boards = {"project board": Board(conf["owner"], p["board"]), "Hub": Board(conf["owner"], conf["hub"])}
-    for snap in before.values():
-        new = mapping.get(snap["url"])
-        if not new:
-            continue
-        for name in snap["boards"]:
-            b = user_boards.get(name)
-            if b is None or new in b.items:
-                continue
-            try:
-                b.add(new)
-                for f, v in issue_values(moved.get(new, {})).items():
-                    if f in MIRRORED_FIELDS:
-                        b.set(new, f, v)
-                print(f"re-added {new} to {name}")
-            except RuntimeError as e:  # the verify step reports it; a re-run with --resume finishes it
-                print(f"  WARN re-adding {new} to {name}: {e}")
-
-
-def unrewrite(repo, number, tracker, keep_refs, problems):
-    """Undo GitHub's transfer rewrite where "#N" was not a tracker issue: "board/project #N" and --keep refs."""
-    body = gh("api", f"repos/{repo}/issues/{number}")["body"] or ""
-    t = re.escape(tracker)
-    new = re.sub(rf"\b({NOT_REF_WORDS}) {t}#(\d+)", r"\1 #\2", body)
-    for ref in keep_refs:
-        new = re.sub(rf"{t}#{ref}\b", f"#{ref}", new)
-    if new != body:
-        _pace()
-        r = subprocess.run(["gh", "issue", "edit", str(number), "-R", repo, "--body-file", "-"],
-                           input=new, capture_output=True, text=True)
-        if r.returncode:
-            problems.append(f"{repo}#{number}: restoring bare references failed: {r.stderr.strip()}")
 
 
 def fix_prs(conf, p, mapping, problems):
