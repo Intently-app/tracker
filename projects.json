@@ -19,7 +19,8 @@
         "Intently-app/intently",
         "Intently-app/respite-docs"
       ],
-      "lifecycle": "active"
+      "lifecycle": "active",
+      "issue_repo": "Intently-app/respite-tracker"
     },
     {
       "slug": "hisab",

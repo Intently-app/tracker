@@ -91,13 +91,14 @@ if step 2; then
     grep -q "; 0 problem(s)" "$LOGS/respite-migrate$1.log" ||
       die "the move reported problems or stopped; read $LOGS/respite-migrate$1.log, then run: bash migrations/respite.sh --from 2"
   }
+  # A journal means an earlier run moved issues: finish them (restore, verify) even when none are left to move.
+  if [ -f "$LOGS/migrate-respite.json" ] && ! grep -q "; 0 problem(s)" "$LOGS/respite-migrate--resume.log" 2>/dev/null; then
+    say "an earlier run moved issues; finishing and checking them (--resume)"
+    run_move --resume
+  fi
   if [ "$(left)" = 0 ]; then
-    say "already moved: no open project:respite issue left in the tracker"
+    say "all moved: no open project:respite issue left in the tracker"
   else
-    if [ -f "$LOGS/migrate-respite.json" ]; then
-      say "an earlier run stopped part way; finishing the issues it moved first (--resume)"
-      run_move --resume
-    fi
     if [ "$(left)" != 0 ]; then
       say "dry run (nothing changes) -> $LOGS/respite-dry.log"
       python3 scripts/migrate_project.py respite --to "$TARGET" > "$LOGS/respite-dry.log" 2>&1 || die "dry run failed; see $LOGS/respite-dry.log"
