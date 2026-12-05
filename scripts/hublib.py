@@ -96,6 +96,7 @@ _IF = "field{... on IssueFieldText{name} ... on IssueFieldSingleSelect{name} ...
       "... on IssueFieldNumber{name} ... on IssueFieldMultiSelect{name}}"
 ISSUE_FIELDS = f"""id number title url state stateReason closedAt updatedAt createdAt
   author{{login}} milestone{{title}} labels(first:50){{totalCount nodes{{name}}}} comments{{totalCount}}
+  lastComment: comments(last:1){{nodes{{createdAt}}}}
   issueFieldValues(first:30){{totalCount nodes{{__typename
     ... on IssueFieldTextValue{{value {_IF}}} ... on IssueFieldSingleSelectValue{{name {_IF}}}
     ... on IssueFieldDateValue{{value {_IF}}} ... on IssueFieldNumberValue{{value {_IF}}}
@@ -111,6 +112,7 @@ def _flatten(node, with_body):
         raise Truncated(f"#{node['number']} has {labels['totalCount']} labels; only {len(labels['nodes'])} read")
     node["labels"] = [{"name": l["name"]} for l in labels["nodes"]]
     node["comments"] = node["comments"]["totalCount"]
+    node["lastCommentAt"] = ((node.pop("lastComment", None) or {}).get("nodes") or [{}])[0].get("createdAt")
     ifv = node.pop("issueFieldValues", None) or {"totalCount": 0, "nodes": []}
     if ifv["totalCount"] > len(ifv["nodes"]):
         raise Truncated(f"#{node['number']} has {ifv['totalCount']} field values; only {len(ifv['nodes'])} read")
@@ -213,7 +215,8 @@ _VALUE = "field{... on ProjectV2FieldCommon{name}}"
 BOARD_QUERY = f"""query($owner:String!,$number:Int!,$endCursor:String){{repositoryOwner(login:$owner){{
   ... on ProjectV2Owner{{projectV2(number:$number){{items(first:100,after:$endCursor){{
     totalCount pageInfo{{hasNextPage endCursor}}
-    nodes{{id content{{... on Issue{{url}} ... on PullRequest{{url}}}} fieldValues(first:30){{nodes{{
+    nodes{{id isArchived content{{... on Issue{{url state closedAt}} ... on PullRequest{{url state closedAt}}}}
+      fieldValues(first:30){{nodes{{
       ... on ProjectV2ItemFieldSingleSelectValue{{name {_VALUE}}}
       ... on ProjectV2ItemFieldTextValue{{text {_VALUE}}}
       ... on ProjectV2ItemFieldIterationValue{{title {_VALUE}}}
@@ -242,7 +245,7 @@ def _board_items(owner, number):
     conns = [p["data"]["repositoryOwner"]["projectV2"]["items"] for p in pages]
     out = []
     for n in (n for c in conns for n in c["nodes"]):
-        item = {"id": n["id"], "content": n["content"] or {}}
+        item = {"id": n["id"], "content": n["content"] or {}, "archived": n.get("isArchived", False)}
         for v in n["fieldValues"]["nodes"]:
             name = (v.get("field") or {}).get("name")
             val = next((v[k] for k in ("name", "text", "title", "number", "date") if k in v), None)

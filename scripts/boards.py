@@ -5,6 +5,10 @@
         onboard a project: its issue repo (created if missing; default Intently-app/<slug>-tracker, public), the
         label project:<slug> there, the Hub workflow (.github/workflows/hub.yml), a view on the org Hub and the
         registry entry (projects.json, or the private registry with --private)
+  boards.py lifecycle <slug> active|paused|archived [--apply]
+        pause or archive a project (or make it active again): sets lifecycle in projects.json and switches its issue
+        repo's Hub workflow off (paused, archived) or on (active). Paused and archived projects cost nothing: not
+        reconciled, no hygiene, one "Paused" line in the portfolio and digest; archived ones are left out entirely
   boards.py sync [--apply]
         reconcile the org Hub with the issue repos: every open issue that is not a chore is on it, chores are not.
         Fields live on the issues (org issue fields), so nothing is mirrored. Issue events keep the Hub current
@@ -37,15 +41,25 @@ jobs:
 """
 
 
+_public = {}
+
+
+def public_repo(repo):
+    if repo not in _public:
+        _public[repo] = gh("repo", "view", repo, "--json", "visibility", check=False) == {"visibility": "PUBLIC"}
+    return _public[repo]
+
+
 def all_issues(repo):
     return issues(repo)  # paged to the end and checked; never truncated
 
 
 def project_repos(conf):
-    """{issue repo: project or None (the tracker: membership by label)} for every active project."""
+    """{issue repo: project or None (the tracker: membership by label)} for every active project (paused and
+    archived projects cost nothing: tracker#418)."""
     out = {conf["repo"]: None}
     for p in conf["projects"]:
-        if p.get("lifecycle", "active") != "archived" and p.get("issue_repo") and p["issue_repo"] != conf["repo"]:
+        if p.get("lifecycle", "active") == "active" and p.get("issue_repo") and p["issue_repo"] != conf["repo"]:
             out[p["issue_repo"]] = p
     return out
 
@@ -78,6 +92,11 @@ class Board:
         it = gh("project", "item-add", str(self.number), "--owner", self.owner, "--url", url, "--format", "json")
         self.items[url] = it
         return it
+
+    def archive(self, url):
+        q = "mutation($p:ID!,$i:ID!){archiveProjectV2Item(input:{projectId:$p,itemId:$i}){item{id}}}"
+        gh("api", "graphql", "-F", f"p={self.id}", "-F", f"i={self.items[url]['id']}", "-f", f"query={q}", parse=False)
+        self.items[url]["archived"] = True
 
     def remove(self, url):
         gh("project", "item-delete", str(self.number), "--owner", self.owner, "--id", self.items[url]["id"], parse=False)
@@ -141,15 +160,43 @@ def cmd_new(conf, slug, name, repos, issue_repo, private, apply):
         print(f"registered {slug} in projects.json; issues: https://github.com/{issue_repo}/issues")
 
 
+# --------------------------------------------------------------------------------------------- lifecycle
+def cmd_lifecycle(conf, slug, state, apply):
+    from hublib import LIFECYCLES, project
+    if state not in LIFECYCLES:
+        sys.exit(f"lifecycle must be one of {', '.join(LIFECYCLES)}")
+    p = project(conf, slug)
+    repo = p.get("issue_repo")
+    own_repo = repo and repo != conf["repo"]  # the tracker's workflow serves every project left there: never switched off
+    wf = "enable" if state == "active" else "disable"
+    plan = [f"{slug}: lifecycle {p['lifecycle']} -> {state}"]
+    if own_repo:
+        plan.append(f"{wf} the Hub workflow in {repo}")
+    for line in plan:
+        print(("" if apply else "would: ") + line)
+    if not apply:
+        return
+    if own_repo:
+        gh("workflow", wf, "hub.yml", "-R", repo, parse=False, check=False)
+    if p.get("private"):
+        print(f'set "lifecycle": "{state}" for {slug} in the private registry by hand')
+        return
+    p["lifecycle"] = state
+    save_conf(conf)
+    print(f"projects.json: {slug} is {state}; commit it through a PR")
+
+
 # -------------------------------------------------------------------------------------------------- sync
-def cmd_sync(conf, apply):
-    """Every open, non-chore issue of every project is on the org Hub; chores are not."""
+def cmd_sync(conf, apply, archive_days=14):
+    """Every open, non-chore issue of every active project is on the org Hub; chores are not; an item whose issue or
+    PR closed more than archive_days ago is archived (still on the Hub, out of its views; can be restored)."""
     if not conf.get("org_hub"):
         sys.exit("projects.json has no org_hub")
     org = conf["repo"].split("/")[0]
     hub = Board(org, conf["org_hub"])
-    labels = {p["label"] for p in conf["projects"]}
-    stats = {"added": 0, "removed": 0, "failed": 0}
+    labels = {p["label"] for p in conf["projects"] if p.get("lifecycle", "active") == "active"}
+    inactive = {p["label"] for p in conf["projects"]} - labels
+    stats = {"added": 0, "removed": 0, "archived": 0, "failed": 0}
     unlabelled = []
 
     def act(msg, fn, *a):
@@ -171,12 +218,23 @@ def cmd_sync(conf, apply):
                     act(f"remove {ref} from the Hub ({', '.join(sorted(lab & SKIP))})", hub.remove, url)
                 continue
             if p is None and not lab & labels:
-                unlabelled.append(ref)
+                if not lab & inactive:  # a paused or archived project's issue in the tracker: left alone
+                    unlabelled.append(ref)
                 continue
             if url not in hub.items:
                 stats["added"] += 1
                 act(f"add {ref} to the Hub", hub.add, url)
-    print(f"\n{stats['added']} add, {stats['removed']} remove, {stats['failed']} failed{'' if apply else ' (dry run)'}")
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=archive_days)).isoformat().replace("+00:00", "Z")
+    for url, it in list(hub.items.items()):
+        c = it.get("content") or {}
+        if not it.get("archived") and c.get("state") in ("CLOSED", "MERGED") and (c.get("closedAt") or "Z") < cutoff:
+            stats["archived"] += 1
+            ref = "/".join(url.split("/")[3:5]) + "#" + url.rstrip("/").split("/")[-1]
+            if os.environ.get("HUB_PUBLIC_ONLY") and not public_repo(ref.split("#")[0]):
+                ref = "(a private repo's item)"  # public logs never name private projects
+            act(f"archive {ref} (closed {c['closedAt'][:10]})", hub.archive, url)
+    print(f"\n{stats['added']} add, {stats['removed']} remove, {stats['archived']} archive, {stats['failed']} failed"
+          f"{'' if apply else ' (dry run)'}")
     if unlabelled:
         print(f"\nOpen issues in {conf['repo']} with no project:* label: " + ", ".join(unlabelled))
     if stats["failed"]:
@@ -233,6 +291,8 @@ def main(argv):
     if cmd == "new" and len(argv) >= 3:
         cmd_new(conf, argv[1], argv[2], opt("--repos").split(",") if opt("--repos") else [], opt("--issue-repo"),
                 "--private" in argv, apply)
+    elif cmd == "lifecycle" and len(argv) >= 3:
+        cmd_lifecycle(conf, argv[1], argv[2], apply)
     elif cmd == "sync":
         cmd_sync(conf, apply)
     elif cmd == "close-audit":
