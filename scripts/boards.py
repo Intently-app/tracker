@@ -272,9 +272,14 @@ def cmd_close_audit(conf, days, apply):
             ok = True
         if not ok:
             flagged.append((repo, i, why))
+    labelled = set()
     for repo, i, why in flagged:
         print(f"{repo}#{i['number']:<4} {why}: {i['title'][:70]}")
         if apply:
+            if repo not in labelled:  # an issue repo made by a migration may not have the label yet
+                gh("label", "create", "needs:verify", "-R", repo, "--force", "--color", "FBCA04",
+                   "--description", "Closed without a verified PR or a 'Verified:' line (close-audit)", parse=False)
+                labelled.add(repo)
             gh("issue", "edit", str(i["number"]), "-R", repo, "--add-label", "needs:verify", parse=False)
     print(f"\n{len(flagged)} closed issue(s) in the last {days} days {'flagged' if apply else 'to flag'} needs:verify")
 
