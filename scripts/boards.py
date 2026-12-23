@@ -281,7 +281,8 @@ def cmd_close_merged(conf, days, apply):
                         d = gh("api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", "-F", f"n={n}",
                                "-f", f"query={CLOSE_FACTS}")["data"]["repository"]
                     except RuntimeError:  # not an issue (a pull request's number, or gone)
-                        print(f"skip {ref}: not an issue")
+                        # In a code repo that is a pull request's number, which stays out of a public log.
+                        print(f"skip {ref if target not in p.get('repos', []) else 'a reference in a code repo'}: not an issue")
                         continue
                     i = d["issue"]
                     if i["state"] != "OPEN":

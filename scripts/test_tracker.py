@@ -44,6 +44,13 @@ class Reverts(unittest.TestCase):
         self.assertEqual(reverted([a, b, c], "o/code"), {2})
         self.assertEqual(reverted([a, {**b, "body": "Reverts other/repo#1"}], "o/code"), set())
 
+    def test_git_names_the_merge_commit(self):
+        a = {"number": 1, "mergedAt": "2026-12-20T11:00:00Z", "body": "Closes o/t#1", "mergeCommit": {"oid": "1a2b3c4d" * 5}}
+        b = {"number": 2, "mergedAt": "2026-12-20T12:00:00Z", "mergeCommit": {"oid": "f" * 40}}
+        for body in ("This reverts commit 1a2b3c4.", "Revert it\n\nThis reverts commit " + "1a2b3c4d" * 5 + ".", "This reverts #1"):
+            self.assertEqual(reverted([a, {**b, "body": body}], "o/code"), {1}, body)
+        self.assertEqual(reverted([a, {**b, "body": "This reverts commit 9999999."}], "o/code"), set())
+
 
 class CloseMerged(unittest.TestCase):
     """One merged pull request of o/code against one issue, o/t#1."""
