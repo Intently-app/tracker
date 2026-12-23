@@ -123,8 +123,8 @@ def fix_prs(conf, p, mapping, problems, apply=True):
         for pr in gh("pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,body,url,comments"):
             body = pr["body"] or ""
             hit = {m.group(1) for m in ref.finditer(body) if m.group(1) in old_to_new}
-            stale = {r.split("#")[1] for _, r, _ in verify_marks(pr["comments"])
-                     if r.split("#")[0] == tracker and r.split("#")[1] in old_to_new}
+            seen = {r for _, r, _ in verify_marks(pr["comments"])}
+            stale = {n for n, new in old_to_new.items() if f"{tracker}#{n}" in seen and new not in seen}
             told = {n for c in pr["comments"] for n in re.findall(r"<!-- moved-issue (\d+) -->", c["body"] or "")}
             for n in sorted(stale, key=int):
                 print(f"{'' if apply else 'would: '}verify again: {pr['url']} has a verifier report for {tracker}#{n}"

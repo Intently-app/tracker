@@ -130,6 +130,10 @@ class MovedIssues(unittest.TestCase):
         self.assertIn("has to run again", said[0])
         self.assertEqual(self.run_it(True, comments=[*comments, said[0]])[0], [], "told once, also with --resume")
 
+    def test_a_pr_verified_again_since_the_move_is_left_alone(self):
+        comments = [MARK.format(HEAD, "o/tracker#12", "PASS"), MARK.format(HEAD, "o/new#3", "PASS")]
+        self.assertEqual(self.run_it(True, comments=comments), ([], [], ""))
+
     def test_an_old_reference_in_the_description_is_rewritten(self):
         said, edits, _ = self.run_it(True, body="Closes o/tracker#12, see o/tracker#120")
         self.assertEqual(edits, ["Closes o/new#3, see o/tracker#120"])
