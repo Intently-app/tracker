@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import boards  # noqa: E402
 import migrate_project  # noqa: E402
-from hublib import closing_refs, verify_marks  # noqa: E402
+from hublib import closing_refs, reverted, verify_marks  # noqa: E402
 
 HEAD = "a" * 40
 MARK = "<!-- respite-verify v1 head={} issue={} verdict={} -->"
@@ -26,33 +26,45 @@ class ClosingRefs(unittest.TestCase):
 
     def test_what_is_not_a_close(self):
         for body in ("Part of o/t#1", "Refs #2", "does not close #3", "won't fix o/t#4", "It won’t resolve #5",
-                     "no longer closes o/t#6", "never fixes #7", "Enclosed #8, prefixes #9", "", None):
+                     "no longer closes o/t#6", "never fixes #7", "Enclosed #8, prefixes #9", "", None,
+                     "Doesn't fully fix #5", "does not yet close o/t#1", "## What this fixes\n\no/t#5 stays open", "Closes\n#5"):
             self.assertEqual(self.refs(body), [], body)
 
     def test_a_negation_only_covers_its_own_reference(self):
         self.assertEqual(self.refs("Does not close #1.\nCloses #2"), ["o/code#2"])
+        self.assertEqual(self.refs("This is not a hack, and it closes #2"), ["o/code#2"])
+
+
+class Reverts(unittest.TestCase):
+    def test_a_revert_takes_the_change_back_unless_it_was_reverted_too(self):
+        a, b, c = ({"number": n, "mergedAt": f"2026-12-20T1{n}:00:00Z", "body": t} for n, t in
+                   ((1, "Closes o/t#1"), (2, "Reverts o/code#1"), (3, "Reverts #2\n\nIt was fine")))
+        self.assertEqual(reverted([a], "o/code"), set())
+        self.assertEqual(reverted([b, a], "o/code"), {1})
+        self.assertEqual(reverted([a, b, c], "o/code"), {2})
+        self.assertEqual(reverted([a, {**b, "body": "Reverts other/repo#1"}], "o/code"), set())
 
 
 class CloseMerged(unittest.TestCase):
     """One merged pull request of o/code against one issue, o/t#1."""
 
-    def run_it(self, issue=None, pr=None, project=None, apply=True, visibility="PUBLIC", close_fails=False):
-        issue = {"state": "OPEN", "subIssues": {"nodes": []}, "timelineItems": {"nodes": []}, **(issue or {})}
-        pr = {"url": "https://github.com/o/code/pull/5", "body": "Closes o/t#1", "mergedAt": "2026-12-20T10:00:00Z",
+    def run_it(self, issue=None, pr=None, project=None, apply=True, visibility="PUBLIC", close_fails=False, more=()):
+        issue = {"state": "OPEN", "labels": {"nodes": [{"name": "bug"}]}, "subIssues": {"nodes": []}, "timelineItems": {"nodes": []}, **(issue or {})}
+        pr = {"number": 5, "url": "https://github.com/o/code/pull/5", "body": "Closes o/t#1", "mergedAt": "2026-12-20T10:00:00Z",
               "mergeCommit": {"oid": "b" * 40}, "headRefOid": HEAD, "baseRefName": "main", "comments": [], **(pr or {})}
-        conf = {"repo": "o/tracker", "projects": [{"slug": "p", "repos": ["o/code"], "issue_repo": "o/t", **(project or {})}]}
+        conf = {"owner": "Fa-d", "repo": "o/tracker", "projects": [{"slug": "other", "closer": "gate.sh", "issue_repo": "o/other"}, {"slug": "p", "repos": ["o/code"], "issue_repo": "o/t", **(project or {})}]}
         calls = []
 
         def gh(*a, **_):
             calls.append(a)
             if a[:2] == ("pr", "list"):
-                return [pr]
+                return [pr, *({**pr, **x} for x in more)]
             if a[:2] == ("repo", "view"):
                 return {"defaultBranchRef": {"name": "main"}}
             if a[:2] == ("api", "graphql"):
                 return {"data": {"repository": {"visibility": visibility, "issue": issue}}}
             if close_fails:
-                raise RuntimeError("gh issue close: HTTP 403")
+                raise RuntimeError(f"gh {' '.join(a)}: HTTP 403")
         out, code = io.StringIO(), 0
         with mock.patch.object(boards, "gh", gh), contextlib.redirect_stdout(out):
             try:
@@ -70,9 +82,9 @@ class CloseMerged(unittest.TestCase):
         self.assertNotIn("Verified:", closes[0][-1])  # so close-audit asks for a check
 
     def test_a_verifier_pass_for_the_merged_head_is_named(self):
-        mark = lambda head, v: {"body": MARK.format(head, "o/t#1", v)}  # noqa: E731
+        mark = lambda head, v, who="Fa-d": {"author": {"login": who}, "body": MARK.format(head, "o/t#1", v)}  # noqa: E731
         self.assertIn("\nVerified:", self.run_it(pr={"comments": [mark(HEAD, "PASS")]})[0][0][-1])
-        for marks in ([mark("c" * 40, "PASS")], [mark(HEAD, "PASS"), mark(HEAD, "FAIL")]):
+        for marks in ([mark("c" * 40, "PASS")], [mark(HEAD, "PASS"), mark(HEAD, "FAIL")], [mark(HEAD, "PASS", "stranger")]):
             self.assertNotIn("Verified:", self.run_it(pr={"comments": marks})[0][0][-1])
 
     def test_a_dry_run_closes_nothing(self):
@@ -89,6 +101,9 @@ class CloseMerged(unittest.TestCase):
             "merged into another branch": {"pr": {"baseRefName": "feat/stack"}},
             "an issue of a repo outside the registry": {"pr": {"body": "Closes other/repo#1"}},
             "a private project's PR and a public issue": {"project": {"private": True}},
+            "an owner's step": {"issue": {"labels": {"nodes": [{"name": "bug"}, {"name": "needs:human"}]}}},
+            "another project's issue": {"pr": {"body": "Closes o/other#1"}},
+            "a change that was taken back": {"more": [{"number": 6, "mergedAt": "2026-12-20T11:00:00Z", "body": "Reverts o/code#5"}]},
         }.items():
             self.assertEqual(self.run_it(**kw)[0], [], name)
 
@@ -101,7 +116,8 @@ class CloseMerged(unittest.TestCase):
 
     def test_a_failed_close_is_reported_and_fails_the_run(self):
         _, log, code, _ = self.run_it(close_fails=True)
-        self.assertIn("WARN o/t#1 could not be closed", log)
+        self.assertIn("WARN o/t#1 could not be closed (HTTP 403)", log)
+        self.assertNotIn("o/code", log)  # it can be a private repo, and the log is public
         self.assertEqual(code, 1)
 
 
@@ -109,14 +125,20 @@ class MovedIssues(unittest.TestCase):
     """migrate_project.fix_prs: open PRs that name o/tracker#12, which moved to o/new#3."""
     MAP = {"https://github.com/o/tracker/issues/12": "https://github.com/o/new/issues/3"}
 
-    def run_it(self, apply, body="Closes o/new#3", comments=()):
+    def run_it(self, apply, body="Closes o/new#3", comments=(), problems=None, gh_fails=False):
         prs = [{"number": 5, "url": "https://github.com/o/code/pull/5", "body": body, "comments": [{"body": c} for c in comments]}]
         said, edits, out = [], [], io.StringIO()
-        gh = lambda *a, **_: prs if a[:2] == ("pr", "list") else said.append(a[-1])  # noqa: E731
+
+        def gh(*a, **_):
+            if a[:2] == ("pr", "list"):
+                return prs
+            if gh_fails:
+                raise RuntimeError("HTTP 502")
+            said.append(a[-1])
         run = lambda a, **k: edits.append(k["input"]) or mock.Mock(returncode=0)  # noqa: E731
         with mock.patch.multiple(migrate_project, gh=gh, _pace=lambda: None), \
                 mock.patch.object(migrate_project.subprocess, "run", run), contextlib.redirect_stdout(out):
-            migrate_project.fix_prs({"repo": "o/tracker"}, {"repos": ["o/code"]}, self.MAP, [], apply)
+            migrate_project.fix_prs({"repo": "o/tracker"}, {"repos": ["o/code"]}, self.MAP, [] if problems is None else problems, apply)
         return said, edits, out.getvalue()
 
     def test_a_report_for_the_old_reference_is_found_after_github_rewrote_the_description(self):
@@ -138,6 +160,12 @@ class MovedIssues(unittest.TestCase):
         said, edits, _ = self.run_it(True, body="Closes o/tracker#12, see o/tracker#120")
         self.assertEqual(edits, ["Closes o/new#3, see o/tracker#120"])
         self.assertNotIn("verifier", said[0])
+
+    def test_a_comment_that_fails_is_a_problem_in_the_report_not_the_end_of_the_move(self):
+        problems = []
+        self.run_it(True, body="Closes o/tracker#12", problems=problems, gh_fails=True)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("HTTP 502", problems[0])
 
     def test_other_reports_are_left_alone(self):
         self.assertEqual(self.run_it(True, comments=[MARK.format(HEAD, "o/tracker#120", "PASS")])[0], [])

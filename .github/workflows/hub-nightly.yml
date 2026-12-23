@@ -34,6 +34,6 @@ jobs:
         env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
         run: python3 scripts/boards.py close-merged --days 2 --apply
       - name: Close-audit (last 2 days)
-        if: steps.cfg.outputs.ok == 'true'
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
         env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
         run: python3 scripts/boards.py close-audit --days 2 --apply

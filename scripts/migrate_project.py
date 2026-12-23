@@ -107,6 +107,21 @@ def restore(conf, p, target, before, mapping):
             print(f"re-linked {new} under {parent}")
 
 
+def unrewrite(repo, number, tracker, keep_refs, problems):
+    """Undo GitHub's transfer rewrite where "#N" was not a tracker issue: "board/project #N" and --keep refs."""
+    body = gh("api", f"repos/{repo}/issues/{number}")["body"] or ""
+    t = re.escape(tracker)
+    new = re.sub(rf"\b({NOT_REF_WORDS}) {t}#(\d+)", r"\1 #\2", body)
+    for ref in keep_refs:
+        new = re.sub(rf"{t}#{ref}\b", f"#{ref}", new)
+    if new != body:
+        _pace()
+        r = subprocess.run(["gh", "issue", "edit", str(number), "-R", repo, "--body-file", "-"],
+                           input=new, capture_output=True, text=True)
+        if r.returncode:
+            problems.append(f"{repo}#{number}: restoring bare references failed: {r.stderr.strip()}")
+
+
 def fix_prs(conf, p, mapping, problems, apply=True):
     """Open PRs in the project's code repos that name a moved issue: rewrite old references in the description, and
     say so on every PR whose verifier report names the old reference. GitHub rewrites references in a description
@@ -152,9 +167,12 @@ def fix_prs(conf, p, mapping, problems, apply=True):
                 note += (" The verifier report on this PR names the old reference, so the verifier has to run again for "
                          "the new one before gate.sh will merge.")
             _pace()
-            gh("pr", "comment", str(pr["number"]), "-R", repo, "--body",
-               note + "\n" + "".join(f"\n<!-- moved-issue {n} -->" for n in tell), parse=False)
-            print(f"told {pr['url']}: {moved}")
+            try:
+                gh("pr", "comment", str(pr["number"]), "-R", repo, "--body",
+                   note + "\n" + "".join(f"\n<!-- moved-issue {n} -->" for n in tell), parse=False)
+                print(f"told {pr['url']}: {moved}")
+            except RuntimeError as e:  # said in the report; the checks after this still have to run
+                problems.append(f"{pr['url']}: could not say that {moved}: {str(e).splitlines()[-1][-200:]}")
 
 
 def redirects(old_url, new_url):
@@ -252,7 +270,8 @@ def finish(conf, p, target, before, mapping, problems):
         checks = {
             "labels": (snap["labels"], now["labels"]),
             "milestone": (snap["milestone"], now["milestone"]),
-            "fields": (snap["fields"], moved_issues[new]["issue_fields"]),
+            # (An issue without a Stage gets Todo from the Hub's workflow as it arrives.)
+            "fields": ({"Stage": "Todo", **snap["fields"]}, {"Stage": "Todo", **moved_issues[new]["issue_fields"]}),
             "parent": (remap(snap["parent"]) if snap["parent"] else None, now["parent"]),
             "children": (sorted(remap(c) for c in snap["children"]), now["children"]),
             "boards": (snap["boards"], on_boards(member, new)),

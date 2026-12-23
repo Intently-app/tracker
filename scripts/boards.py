@@ -16,8 +16,9 @@
   boards.py close-merged [--days 2] [--apply]
         close the open issues that pull requests merged in the last days say they close ("Closes owner/repo#n"), for
         the projects whose own repos don't do it (no "closer" in the registry: Hisab's code repos are private, and
-        nothing there closes an issue in another repo, tracker#444). An issue that was reopened after the merge, or
-        still has open sub-issues, is left open
+        nothing there closes an issue in another repo, tracker#444). Only the project's own issues, and not one that
+        was reopened after the merge, still has open sub-issues or is an owner's step (needs:human); a pull request
+        that was reverted closes nothing
   boards.py close-audit [--days 7] [--apply]
         closed issues without a verified PR or a "Verified:" line get the label needs:verify (flag only)
 
@@ -30,7 +31,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hublib import board_items, closing_refs, gh, issues, labels_of, load_conf, save_conf, verify_marks  # noqa: E402
+from hublib import board_items, closing_refs, gh, issues, labels_of, load_conf, reverted, save_conf, verify_marks  # noqa: E402
 
 SKIP = {"chore", "digest", "metrics-digest"}
 HUB_CALLER = """# Keeps this repo's issues on the org Hub and their Stage in step (Intently-app/tracker#417).
@@ -247,7 +248,7 @@ def cmd_sync(conf, apply, archive_days=14):
 
 # ------------------------------------------------------------------------------------------- close-merged
 CLOSE_FACTS = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){visibility
-  issue(number:$n){state subIssues(first:100){nodes{state}}
+  issue(number:$n){state labels(first:50){nodes{name}} subIssues(first:100){nodes{state}}
     timelineItems(itemTypes:[REOPENED_EVENT],last:1){nodes{...on ReopenedEvent{createdAt}}}}}}"""
 
 
@@ -255,23 +256,25 @@ def cmd_close_merged(conf, days, apply):
     """Close what merged pull requests name. Logs are public: they name an issue, never a PR of a private repo."""
     since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     active = [p for p in conf["projects"] if p.get("lifecycle", "active") == "active"]
-    known = {conf["repo"]} | {p["issue_repo"] for p in active if p.get("issue_repo")}
     closed = failed = 0
     for p in active:
         if p.get("closer"):  # closed there: gate.sh (after the verifier) or the repo's own workflow
             continue
+        own = {p.get("issue_repo") or conf["repo"], *p.get("repos", [])}  # another project's issues have a closer of their own
         for repo in p.get("repos", []):
             prs = gh("pr", "list", "-R", repo, "--state", "merged", "--search", f"merged:>={since}", "--limit", "500",
-                     "--json", "url,body,mergedAt,mergeCommit,headRefOid,baseRefName,comments")
+                     "--json", "number,url,body,mergedAt,mergeCommit,headRefOid,baseRefName,comments")
             if not prs:
                 continue
             main = gh("repo", "view", repo, "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
+            prs = [x for x in prs if x["baseRefName"] == main]  # one merged into another branch has not shipped
+            back = reverted(prs, repo)
             for pr in sorted(prs, key=lambda x: x["mergedAt"]):
-                if pr["baseRefName"] != main:  # a stacked PR merged into another branch has not shipped
+                if pr["number"] in back:
                     continue
                 for ref in closing_refs(pr["body"], repo):
                     target, n = ref.split("#")
-                    if target not in known | set(p["repos"]):
+                    if target not in own:
                         continue
                     owner, name = target.split("/")
                     try:
@@ -286,6 +289,9 @@ def cmd_close_merged(conf, days, apply):
                     if p.get("private") and d["visibility"] == "PUBLIC":
                         print(f"skip {ref}: named by a private project's PR, which a public comment must not show")
                         continue
+                    if any(x["name"] == "needs:human" for x in i["labels"]["nodes"]):
+                        print(f"skip {ref}: needs:human, so its owner closes it")
+                        continue
                     if any(x["createdAt"] > pr["mergedAt"] for x in i["timelineItems"]["nodes"]):
                         print(f"skip {ref}: reopened after the merge")
                         continue
@@ -294,7 +300,7 @@ def cmd_close_merged(conf, days, apply):
                         continue
                     sha = pr["mergeCommit"]["oid"][:7]
                     note = f"Closed by the merge of {pr['url']} (commit {sha} on {main} of {repo})."
-                    if [v for h, r, v in verify_marks(pr["comments"]) if h == pr["headRefOid"] and r == ref][-1:] == ["PASS"]:
+                    if [v for h, r, v in verify_marks(pr["comments"], conf["owner"]) if h == pr["headRefOid"] and r == ref][-1:] == ["PASS"]:
                         note += f"\n\nVerified: the verifier's PASS for this issue is on {pr['url']}."
                     # without that line, close-audit labels it needs:verify
                     if apply:
@@ -302,7 +308,8 @@ def cmd_close_merged(conf, days, apply):
                             gh("issue", "close", n, "-R", target, "--comment", note, parse=False)
                         except RuntimeError as e:  # one bad issue must not stop the run
                             failed += 1
-                            print(f"WARN {ref} could not be closed: {str(e).splitlines()[-1][-200:]}")
+                            why = re.search(r"HTTP \d+", str(e))  # not the whole message: it can quote the private PR
+                            print(f"WARN {ref} could not be closed ({why.group(0) if why else type(e).__name__})")
                             continue
                     closed += 1
                     print(f"{'closed' if apply else 'would: close'} {ref}")
