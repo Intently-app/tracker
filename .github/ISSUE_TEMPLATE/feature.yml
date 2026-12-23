@@ -1,0 +1,47 @@
+name: Feature
+description: Something new for people to use. This is the parent; each platform gets a sub-issue
+title: "<verb> <object>"
+labels: [area:feature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The parent says what people get. The work itself goes in **sub-issues**, one per platform, each with its own
+        "Done when" ([shape of feature work](https://github.com/Intently-app/tracker/blob/main/runbooks/feature-shape.md)).
+        The parent closes by itself when its last sub-issue closes.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What people get
+      description: What someone can do afterwards that they can't do now, and why it matters
+    validations: {required: true}
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: >-
+        Checkable, across all platforms: a behaviour, plus where to see it.
+        "Screen Y shows Z in light and dark" works. "Works well" doesn't.
+      value: |
+        - [ ] 
+    validations: {required: true}
+  - type: checkboxes
+    id: platforms
+    attributes:
+      label: Platforms
+      description: Each one ticked becomes a sub-issue
+      options:
+        - label: Android
+        - label: iPhone
+        - label: Browser extension
+        - label: Website
+        - label: API
+        - label: Docs
+  - type: textarea
+    id: notes
+    attributes:
+      label: Decisions and links
+      description: What is already decided, designs, earlier issues
+  - type: input
+    id: next
+    attributes: {label: Next step}

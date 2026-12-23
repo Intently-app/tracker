@@ -2,6 +2,7 @@
 
 - A **feature** is a parent issue: the user-facing outcome and its overall **Done when**. It has `project:*` and
   `area:feature`, and no platform label. It is never closed by a pull request.
+  In a browser: New issue → Feature (`.github/ISSUE_TEMPLATE/feature.yml`).
 - Each platform gets a **sub-issue**, with one `platform:*` label and its own `## Done when` list of checkable
   criteria: a behaviour, plus where to see it. "`FooTest` covers X" or "screen Y shows Z in light and dark" works.
   "Works" doesn't. Docs get their own sub-issue (`area:docs`). Link sub-issues with
