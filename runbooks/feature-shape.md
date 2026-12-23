@@ -10,4 +10,5 @@
   is `gh api repos/<issue repo>/issues/<n> --jq .id`; parent and sub-issue may be in different repos of the org).
 - **Device checks** and **releases** are separate `needs:human` issues ("Related to #parent"), not sub-issues,
   so they never hold the feature open.
-- The parent closes itself when its last sub-issue closes (gate.sh's roll-up).
+- The parent closes after its last sub-issue. `gate.sh` does it when it merged that one. When CI did, close the
+  parent by hand with a `Verified:` line that names the sub-issues.

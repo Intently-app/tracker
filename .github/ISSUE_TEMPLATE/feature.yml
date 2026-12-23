@@ -1,14 +1,15 @@
 name: Feature
 description: Something new for people to use. This is the parent; each platform gets a sub-issue
 title: "<verb> <object>"
-labels: [area:feature]
+labels: ["area:feature", "project:platform"]
 body:
   - type: markdown
     attributes:
       value: |
         The parent says what people get. The work itself goes in **sub-issues**, one per platform, each with its own
         "Done when" ([shape of feature work](https://github.com/Intently-app/tracker/blob/main/runbooks/feature-shape.md)).
-        The parent closes by itself when its last sub-issue closes.
+        The parent closes after its last sub-issue. Other projects keep their issues in their own repo; this form is
+        for the Intently platform.
   - type: textarea
     id: outcome
     attributes:
@@ -22,8 +23,8 @@ body:
       description: >-
         Checkable, across all platforms: a behaviour, plus where to see it.
         "Screen Y shows Z in light and dark" works. "Works well" doesn't.
-      value: |
-        - [ ] 
+      placeholder: |
+        - [ ] Screen Y shows Z in light and dark
     validations: {required: true}
   - type: checkboxes
     id: platforms
