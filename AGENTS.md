@@ -37,7 +37,8 @@ Never list or read every issue, and never load another project's issues.
 - **Never leave state only in chat.** If it isn't in an issue, it is lost. Before you stop, every issue you touched
   says what is done, what is not and the exact next step, in its `## State` section.
 - Never do anything labelled `needs:human` yourself; write the exact steps for the owner in a comment.
-- Agents never merge and never close a finished code task by hand; the pull request does both.
+- Agents never merge and never close a finished code task by hand; the pull request does both. (A parent has no pull
+  request of its own: see [runbooks/feature-shape.md](runbooks/feature-shape.md).)
 - Never set `LOCAL_CI_SKIP_VERIFY`; it is the owner's override.
 - Reference tasks with the full form `<issue repo>#<n>`, e.g. `Intently-app/qiraat#21` (it works across repos).
 
