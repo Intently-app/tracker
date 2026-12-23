@@ -18,8 +18,8 @@ Then it enables issues on the target if needed, writes migrations/<slug>.json (o
 prints the report and sets issue_repo in projects.json (public projects). Exit 1 if anything did not match.
 Open pull requests in the project's code repos (projects.json "repos") that name a moved issue by its old reference
 ("Closes Intently-app/tracker#N") get it rewritten to the new one: GitHub's GraphQL (which gate.sh reads issues
-with) cannot find a moved issue by its old number. A verifier PASS marker names the old reference, so such a PR is
-told that it needs re-verifying. Closed issues stay in the tracker. Writes are paced by hublib (per second and per hour). The snapshot and each move
+with) cannot find a moved issue by its old number. A PR with a verifier report for the old reference is told that the
+verifier has to run again, also when GitHub already rewrote its description (tracker#438); the dry run lists them. Closed issues stay in the tracker. Writes are paced by hublib (per second and per hour). The snapshot and each move
 are saved to state/migrate-<slug>.json as they happen, so a run that stops part way can be finished with --resume.
 """
 import json
@@ -31,7 +31,7 @@ import time
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hublib import ROOT, _pace, board_items, gh, issues, load_conf, project, save_conf  # noqa: E402
+from hublib import ROOT, _pace, board_items, gh, issues, load_conf, project, save_conf, verify_marks  # noqa: E402
 
 # "#N" after these words is a number, not a reference ("board #7", "Roadmap gap #3"); restored after the move.
 NOT_REF_WORDS = "[Bb]oard|[Pp]roject|[Gg]ap|[Ss]tep|[Pp]hase|[Nn]o\\."
@@ -107,8 +107,11 @@ def restore(conf, p, target, before, mapping):
             print(f"re-linked {new} under {parent}")
 
 
-def fix_prs(conf, p, mapping, problems):
-    """Rewrite old references to moved issues in the open PRs of the project's code repos."""
+def fix_prs(conf, p, mapping, problems, apply=True):
+    """Open PRs in the project's code repos that name a moved issue: rewrite old references in the description, and
+    say so on every PR whose verifier report names the old reference. GitHub rewrites references in a description
+    when it transfers an issue, but not the `respite-verify` marker inside a comment, and gate.sh matches the exact
+    reference, so such a PR can't merge until the verifier has run again (tracker#438). Without `apply` it lists them."""
     tracker = conf["repo"]
     old_to_new = {}
     for old, new in mapping.items():
@@ -117,25 +120,41 @@ def fix_prs(conf, p, mapping, problems):
         old_to_new[n_old] = f"{repo_new}#{new.rstrip('/').split('/')[-1]}"
     ref = re.compile(rf"(?:{re.escape(tracker)}#|https://github\.com/{re.escape(tracker)}/issues/)(\d+)\b")
     for repo in p.get("repos", []):
-        for pr in gh("pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,body,url"):
+        for pr in gh("pr", "list", "-R", repo, "--state", "open", "--limit", "200", "--json", "number,body,url,comments"):
             body = pr["body"] or ""
             hit = {m.group(1) for m in ref.finditer(body) if m.group(1) in old_to_new}
-            if not hit:
+            stale = {r.split("#")[1] for _, r, _ in verify_marks(pr["comments"])
+                     if r.split("#")[0] == tracker and r.split("#")[1] in old_to_new}
+            told = {n for c in pr["comments"] for n in re.findall(r"<!-- moved-issue (\d+) -->", c["body"] or "")}
+            for n in sorted(stale, key=int):
+                print(f"{'' if apply else 'would: '}verify again: {pr['url']} has a verifier report for {tracker}#{n}"
+                      f"{', now ' + old_to_new[n] if apply else ''}")
+            if hit and not apply:
+                print(f"would: rewrite {', '.join('#' + n for n in sorted(hit, key=int))} in {pr['url']}")
+            if not apply:
                 continue
-            new_body = ref.sub(lambda m: old_to_new.get(m.group(1), m.group(0)), body)
-            _pace()
-            r = subprocess.run(["gh", "pr", "edit", str(pr["number"]), "-R", repo, "--body-file", "-"],
-                               input=new_body, capture_output=True, text=True)
-            if r.returncode:
-                problems.append(f"{pr['url']}: could not rewrite references: {r.stderr.strip()}")
+            if hit:
+                new_body = ref.sub(lambda m: old_to_new.get(m.group(1), m.group(0)), body)
+                _pace()
+                r = subprocess.run(["gh", "pr", "edit", str(pr["number"]), "-R", repo, "--body-file", "-"],
+                                   input=new_body, capture_output=True, text=True)
+                if r.returncode:
+                    problems.append(f"{pr['url']}: could not rewrite references: {r.stderr.strip()}")
+                    hit = set()
+            tell = sorted((hit | stale) - told, key=int)
+            if not tell:
                 continue
-            moved = ", ".join(f"{tracker}#{n} -> {old_to_new[n]}" for n in sorted(hit, key=int))
-            note = (f"The issue(s) this PR names moved to their project's issue repo (Intently-app/tracker#416): {moved}. "
-                    "I updated the description. A verifier report on this PR names the old reference, so the verifier "
-                    "has to run again for the new one before gate.sh will merge.")
+            moved = ", ".join(f"{tracker}#{n} -> {old_to_new[n]}" for n in tell)
+            note = f"The issue(s) this PR names moved to their project's issue repo (Intently-app/tracker#416): {moved}."
+            if hit:
+                note += " I updated the description."
+            if stale:
+                note += (" The verifier report on this PR names the old reference, so the verifier has to run again for "
+                         "the new one before gate.sh will merge.")
             _pace()
-            gh("pr", "comment", str(pr["number"]), "-R", repo, "--body", note, parse=False, check=False)
-            print(f"rewrote {pr['url']}: {moved}")
+            gh("pr", "comment", str(pr["number"]), "-R", repo, "--body",
+               note + "\n" + "".join(f"\n<!-- moved-issue {n} -->" for n in tell), parse=False)
+            print(f"told {pr['url']}: {moved}")
 
 
 def redirects(old_url, new_url):
@@ -181,6 +200,7 @@ def main(argv):
               f" · parent {'yes' if snap['parent'] else 'no'} · children {len(snap['children'])}"
               f"{' · refs #' + ', #'.join(refs) + ' (become ' + tracker + '#N)' if refs else ''}")
     if not apply:
+        fix_prs(conf, p, {i["url"]: f"https://github.com/{target}/issues/0" for i in todo}, [], apply=False)
         print("\n(dry run: nothing changed)")
         return
 

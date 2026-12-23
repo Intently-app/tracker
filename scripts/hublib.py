@@ -17,7 +17,8 @@ CONF_PATH = os.path.join(ROOT, "projects.json")
 PRIVATE_CONF_PATH = os.path.join(ROOT, "projects.private.json")
 LIFECYCLES = ("active", "paused", "archived")
 
-WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit")}
+WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit"),
+          ("issue", "close")}
 # GitHub's secondary limits on content-creating requests: about 80 a minute AND about 500 an hour. A big sync or
 # backfill passes the hourly one quickly (2026-12-03: ~1,200 writes in an hour locked the account's GraphQL for
 # about 30 minutes), so writes are spaced and also budgeted per rolling hour.
@@ -158,6 +159,26 @@ def repo_labels(repo):
         issues(states:OPEN){totalCount}}}}}"""
     pages = gh("api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={q}")
     return {n["name"]: n["issues"]["totalCount"] for p in pages for n in p["data"]["repository"]["labels"]["nodes"]}
+
+
+# ------------------------------------------------------------------------- pull requests: closes and verification
+_CLOSE = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+_NEGATED = re.compile(rf"(?:\b(?:not|never|no\s+longer)|n['\u2019]t)\s+{_CLOSE}\s+[A-Za-z0-9._/-]*#\d+", re.I)
+_CLOSES = re.compile(rf"\b{_CLOSE}\s+([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)?#(\d+)", re.I)
+# <!-- respite-verify v1 head=<sha> issue=<owner/repo#n> verdict=PASS -->, written by respite-docs verify-post.sh
+_MARK = re.compile(r"<!-- respite-verify v1 head=([0-9a-f]{40}) issue=([A-Za-z0-9._/-]+#\d+) verdict=(PASS|FAIL) -->")
+
+
+def closing_refs(body, repo):
+    """["owner/repo#n", ...] a pull request of `repo` closes. The same rules as gate.sh and close-issues.yml: a bare
+    #n is an issue of `repo`, and a negated phrase ("does not close #3", "won't fix #4") is not a close."""
+    text = _NEGATED.sub("", body or "")
+    return sorted({f"{m.group(1) or repo}#{m.group(2)}" for m in _CLOSES.finditer(text)})
+
+
+def verify_marks(comments):
+    """[(head sha, issue ref, "PASS" or "FAIL"), ...] in the order they were posted."""
+    return [m for c in comments or [] for m in _MARK.findall(c.get("body") or "")]
 
 
 # -------------------------------------------------------------------------------------------- issue fields

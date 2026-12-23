@@ -1,5 +1,5 @@
 {
-  "_comment": "The registry (tracker#281, #414). One entry per project: label project:<slug>, its board, its code repos and its lifecycle (active, paused, archived). Membership is the label alone. scripts/registry_check.py checks this file against the repo's labels; `boards.py new <slug> <Name>` adds an entry. Chores carry `chore` and stay off every board.",
+  "_comment": "The registry (tracker#281, #414). One entry per project: label project:<slug>, its board, its code repos and its lifecycle (active, paused, archived). `closer` names what closes its issues when a pull request merges; without one, the nightly `boards.py close-merged` does. Membership is the label alone. scripts/registry_check.py checks this file against the repo's labels; `boards.py new <slug> <Name>` adds an entry. Chores carry `chore` and stay off every board.",
   "owner": "Fa-d",
   "repo": "Intently-app/tracker",
   "hub": 2,
@@ -20,7 +20,8 @@
         "Intently-app/respite-docs"
       ],
       "lifecycle": "active",
-      "issue_repo": "Intently-app/respite-tracker"
+      "issue_repo": "Intently-app/respite-tracker",
+      "closer": "gate.sh"
     },
     {
       "slug": "hisab",
@@ -52,7 +53,8 @@
         "Intently-app/qiraat"
       ],
       "lifecycle": "active",
-      "issue_repo": "Intently-app/qiraat"
+      "issue_repo": "Intently-app/qiraat",
+      "closer": "close-issues.yml"
     }
   ]
 }

@@ -1,6 +1,7 @@
 # Nightly safety net (tracker#417). Issue events keep the Hub current; this catches what an event missed, for the
 # public projects only (this repo's Actions logs are public; the private project is reconciled by the owner's local
-# sweep). Then close-audit flags closes without a verified PR or a "Verified:" line.
+# sweep). Then close-merged closes the issues that merged pull requests name, for the projects whose own repos don't
+# (tracker#444), and close-audit flags closes without a verified PR or a "Verified:" line.
 name: Hub nightly
 on:
   schedule: [{cron: "40 3 * * *"}]
@@ -28,6 +29,10 @@ jobs:
         if: steps.cfg.outputs.ok == 'true'
         env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
         run: python3 scripts/boards.py sync --apply
+      - name: Close what merged pull requests close (last 2 days)
+        if: steps.cfg.outputs.ok == 'true'
+        env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
+        run: python3 scripts/boards.py close-merged --days 2 --apply
       - name: Close-audit (last 2 days)
         if: steps.cfg.outputs.ok == 'true'
         env: {GH_TOKEN: "${{ steps.app.outputs.token }}", HUB_PUBLIC_ONLY: "1"}
