@@ -17,7 +17,8 @@ CONF_PATH = os.path.join(ROOT, "projects.json")
 PRIVATE_CONF_PATH = os.path.join(ROOT, "projects.private.json")
 LIFECYCLES = ("active", "paused", "archived")
 
-WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit")}
+WRITES = {("project", "item-add"), ("project", "item-edit"), ("project", "item-delete"), ("issue", "edit"),
+          ("issue", "close")}
 # GitHub's secondary limits on content-creating requests: about 80 a minute AND about 500 an hour. A big sync or
 # backfill passes the hourly one quickly (2026-12-03: ~1,200 writes in an hour locked the account's GraphQL for
 # about 30 minutes), so writes are spaced and also budgeted per rolling hour.
@@ -158,6 +159,45 @@ def repo_labels(repo):
         issues(states:OPEN){totalCount}}}}}"""
     pages = gh("api", "graphql", "--paginate", "--slurp", "-F", f"owner={owner}", "-F", f"name={name}", "-f", f"query={q}")
     return {n["name"]: n["issues"]["totalCount"] for p in pages for n in p["data"]["repository"]["labels"]["nodes"]}
+
+
+# ------------------------------------------------------------------------- pull requests: closes and verification
+_CLOSE = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)"
+_NEGATED = re.compile(rf"(?:\b(?:not|never|no\s+longer)|n['\u2019]t)(?:\s+\w+){{0,2}}\s+{_CLOSE}\s+[A-Za-z0-9._/-]*#\d+", re.I)
+_CLOSES = re.compile(rf"\b{_CLOSE}\s+([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)?#(\d+)", re.I)
+# GitHub's own words in the description of a revert: "Reverts owner/repo#5"
+_REVERTS = re.compile(r"^\s*(?:This\s+)?Reverts\s+([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)?#(\d+)", re.I | re.M)
+# ... and git's: "This reverts commit 1a2b3c4."
+_REVERTS_COMMIT = re.compile(r"\breverts\s+commit\s+([0-9a-f]{7,40})\b", re.I)
+# <!-- respite-verify v1 head=<sha> issue=<owner/repo#n> verdict=PASS -->, written by respite-docs verify-post.sh
+_MARK = re.compile(r"<!-- respite-verify v1 head=([0-9a-f]{40}) issue=([A-Za-z0-9._/-]+#\d+) verdict=(PASS|FAIL) -->")
+
+
+def closing_refs(body, repo):
+    """["owner/repo#n", ...] a pull request of `repo` closes. As in gate.sh and close-issues.yml, it is read line by
+    line, a bare #n is an issue of `repo`, and a negated phrase ("does not close #3", "won't fix #4") is not a close.
+    Stricter than those in one way, since here nothing else checks it: "doesn't fully fix #5" isn't one either."""
+    return sorted({f"{m.group(1) or repo}#{m.group(2)}" for line in (body or "").splitlines()
+                   for m in _CLOSES.finditer(_NEGATED.sub("", line))})
+
+
+def reverted(prs, repo):
+    """The numbers of the merged pull requests of `repo` that a later one of `prs` took back, by number ("Reverts #5")
+    or by merge commit ("This reverts commit 1a2b3c4"). A revert that was itself reverted takes nothing back."""
+    gone = set()
+    merges = {pr["number"]: (pr.get("mergeCommit") or {}).get("oid") or "" for pr in prs}
+    for pr in sorted(prs, key=lambda x: x["mergedAt"], reverse=True):
+        if pr["number"] not in gone:
+            gone |= {int(n) for r, n in _REVERTS.findall(pr["body"] or "") if (r or repo).lower() == repo.lower()}
+            for sha in _REVERTS_COMMIT.findall(pr["body"] or ""):
+                gone |= {n for n, oid in merges.items() if oid.startswith(sha.lower())}
+    return gone
+
+
+def verify_marks(comments, by=None):
+    """[(head sha, issue ref, "PASS" or "FAIL"), ...] in the order they were posted, only those of login `by` if given."""
+    return [m for c in comments or [] if by is None or (c.get("author") or {}).get("login") == by
+            for m in _MARK.findall(c.get("body") or "")]
 
 
 # -------------------------------------------------------------------------------------------- issue fields
