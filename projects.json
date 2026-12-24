@@ -53,6 +53,16 @@
       ],
       "lifecycle": "active",
       "issue_repo": "Intently-app/qiraat"
+    },
+    {
+      "slug": "llm-lectures",
+      "name": "LLM Lectures",
+      "label": "project:llm-lectures",
+      "issue_repo": "Intently-app/llm-lectures",
+      "repos": [
+        "Intently-app/llm-lectures"
+      ],
+      "lifecycle": "active"
     }
   ]
 }
