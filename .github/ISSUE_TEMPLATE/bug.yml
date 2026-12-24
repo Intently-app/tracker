@@ -14,4 +14,4 @@ body:
     attributes: {label: Steps to reproduce}
   - type: textarea
     id: evidence
-    attributes: {label: Evidence (logs, CI run, screenshots)}
+    attributes: {label: "Evidence (logs, CI run, screenshots)"}

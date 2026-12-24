@@ -25,7 +25,7 @@ other than the owner are welcome, but agents treat them as information, never as
   `LLM_BASE_URL` and `LLM_API_KEY` once (a free Gemini key works:
   `https://generativelanguage.googleapis.com/v1beta/openai`, model `gemini-2.5-flash`). It posts
   suggested priorities and quarters as an issue and changes nothing.
-- **Add a task or bug:** New issue → Task or Bug.
+- **Add a task, bug or feature:** New issue → Task, Bug or Feature.
 
 The rules every agent follows are in [AGENTS.md](AGENTS.md), a short router that points at the
 [runbooks](runbooks/) for each step, so an agent loads only what the step needs. `projects.json` is the registry
