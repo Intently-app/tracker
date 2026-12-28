@@ -20,3 +20,7 @@ A docs PR never closes a feature or bug issue; it writes `Refs <issue repo>#<n>`
 Issues that close without a PR (`needs:human` steps, decisions) close with a comment containing a line
 `Verified: <what was checked, where>`, such as a store version, a console screenshot or an ADR path. Every night
 `scripts/boards.py close-audit` labels closed issues that have neither a verified PR nor that line `needs:verify`.
+
+Who closes the issue a merged pull request names is `closer` in `projects.json`: `gate.sh` for Respite, the repo's own
+`close-issues.yml` for Qira'at. A project without one (Hisab, whose code repos are private) is served every night by
+`scripts/boards.py close-merged`. It writes the `Verified:` line only when the merged head has the verifier's PASS.

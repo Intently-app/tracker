@@ -1,5 +1,5 @@
 # Registry check (tracker#414): projects.json must cover every project:* label that has open issues, so no
-# project drifts off the boards unseen. Also compiles every script.
+# project drifts off the boards unseen. Also compiles every script and runs their tests.
 name: Registry
 on:
   pull_request:
@@ -12,5 +12,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m py_compile scripts/*.py
+      - run: python3 -m unittest discover -s scripts
       - run: python3 scripts/registry_check.py
         env: {GH_TOKEN: "${{ github.token }}"}

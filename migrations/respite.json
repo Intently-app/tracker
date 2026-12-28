@@ -89,9 +89,12 @@
     "https://github.com/Intently-app/tracker/issues/377": "https://github.com/Intently-app/respite-tracker/issues/87",
     "https://github.com/Intently-app/tracker/issues/378": "https://github.com/Intently-app/respite-tracker/issues/88",
     "https://github.com/Intently-app/tracker/issues/380": "https://github.com/Intently-app/respite-tracker/issues/89",
-    "https://github.com/Intently-app/tracker/issues/386": "https://github.com/Intently-app/respite-tracker/issues/90"
+    "https://github.com/Intently-app/tracker/issues/386": "https://github.com/Intently-app/respite-tracker/issues/90",
+    "https://github.com/Intently-app/tracker/issues/445": "https://github.com/Intently-app/respite-tracker/issues/380",
+    "https://github.com/Intently-app/tracker/issues/451": "https://github.com/Intently-app/respite-tracker/issues/381",
+    "https://github.com/Intently-app/tracker/issues/464": "https://github.com/Intently-app/respite-tracker/issues/382"
   },
   "project": "respite",
   "to": "Intently-app/respite-tracker",
-  "at": "2026-12-05T11:52Z"
+  "at": "2026-12-23T19:29Z"
 }

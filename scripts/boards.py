@@ -13,6 +13,12 @@
         reconcile the org Hub with the issue repos: every open issue that is not a chore is on it, chores are not.
         Fields live on the issues (org issue fields), so nothing is mirrored. Issue events keep the Hub current
         (Intently-app/.github hub-issue.yml); this catches what an event missed.
+  boards.py close-merged [--days 2] [--apply]
+        close the open issues that pull requests merged in the last days say they close ("Closes owner/repo#n"), for
+        the projects whose own repos don't do it (no "closer" in the registry: Hisab's code repos are private, and
+        nothing there closes an issue in another repo, tracker#444). Only the project's own issues, and not one that
+        was reopened after the merge, still has open sub-issues or is an owner's step (needs:human); a pull request
+        that was reverted closes nothing
   boards.py close-audit [--days 7] [--apply]
         closed issues without a verified PR or a "Verified:" line get the label needs:verify (flag only)
 
@@ -25,9 +31,8 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hublib import board_items, gh, issues, labels_of, load_conf, save_conf  # noqa: E402
+from hublib import board_items, closing_refs, gh, issues, labels_of, load_conf, reverted, save_conf, verify_marks  # noqa: E402
 
-VERIFY_MARK = re.compile(r"<!-- respite-verify v1 head=[0-9a-f]{40} issue=([A-Za-z0-9._/-]+#\d+) verdict=PASS -->")
 SKIP = {"chore", "digest", "metrics-digest"}
 HUB_CALLER = """# Keeps this repo's issues on the org Hub and their Stage in step (Intently-app/tracker#417).
 name: Hub
@@ -241,6 +246,80 @@ def cmd_sync(conf, apply, archive_days=14):
         sys.exit(1)
 
 
+# ------------------------------------------------------------------------------------------- close-merged
+CLOSE_FACTS = """query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){visibility
+  issue(number:$n){state labels(first:50){nodes{name}} subIssues(first:100){nodes{state}}
+    timelineItems(itemTypes:[REOPENED_EVENT],last:1){nodes{...on ReopenedEvent{createdAt}}}}}}"""
+
+
+def cmd_close_merged(conf, days, apply):
+    """Close what merged pull requests name. Logs are public: they name an issue, never a PR of a private repo."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    active = [p for p in conf["projects"] if p.get("lifecycle", "active") == "active"]
+    closed = failed = 0
+    for p in active:
+        if p.get("closer"):  # closed there: gate.sh (after the verifier) or the repo's own workflow
+            continue
+        own = {p.get("issue_repo") or conf["repo"], *p.get("repos", [])}  # another project's issues have a closer of their own
+        for repo in p.get("repos", []):
+            prs = gh("pr", "list", "-R", repo, "--state", "merged", "--search", f"merged:>={since}", "--limit", "500",
+                     "--json", "number,url,body,mergedAt,mergeCommit,headRefOid,baseRefName,comments")
+            if not prs:
+                continue
+            main = gh("repo", "view", repo, "--json", "defaultBranchRef")["defaultBranchRef"]["name"]
+            prs = [x for x in prs if x["baseRefName"] == main]  # one merged into another branch has not shipped
+            back = reverted(prs, repo)
+            for pr in sorted(prs, key=lambda x: x["mergedAt"]):
+                if pr["number"] in back:
+                    continue
+                for ref in closing_refs(pr["body"], repo):
+                    target, n = ref.split("#")
+                    if target not in own:
+                        continue
+                    owner, name = target.split("/")
+                    try:
+                        d = gh("api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", "-F", f"n={n}",
+                               "-f", f"query={CLOSE_FACTS}")["data"]["repository"]
+                    except RuntimeError:  # not an issue (a pull request's number, or gone)
+                        # In a code repo that is a pull request's number, which stays out of a public log.
+                        print(f"skip {ref if target not in p.get('repos', []) else 'a reference in a code repo'}: not an issue")
+                        continue
+                    i = d["issue"]
+                    if i["state"] != "OPEN":
+                        continue
+                    if p.get("private") and d["visibility"] == "PUBLIC":
+                        print(f"skip {ref}: named by a private project's PR, which a public comment must not show")
+                        continue
+                    if any(x["name"] == "needs:human" for x in i["labels"]["nodes"]):
+                        print(f"skip {ref}: needs:human, so its owner closes it")
+                        continue
+                    if any(x["createdAt"] > pr["mergedAt"] for x in i["timelineItems"]["nodes"]):
+                        print(f"skip {ref}: reopened after the merge")
+                        continue
+                    if any(x["state"] == "OPEN" for x in i["subIssues"]["nodes"]):
+                        print(f"skip {ref}: it still has open sub-issues")
+                        continue
+                    sha = pr["mergeCommit"]["oid"][:7]
+                    note = f"Closed by the merge of {pr['url']} (commit {sha} on {main} of {repo})."
+                    if [v for h, r, v in verify_marks(pr["comments"], conf["owner"]) if h == pr["headRefOid"] and r == ref][-1:] == ["PASS"]:
+                        note += f"\n\nVerified: the verifier's PASS for this issue is on {pr['url']}."
+                    # without that line, close-audit labels it needs:verify
+                    if apply:
+                        try:
+                            gh("issue", "close", n, "-R", target, "--comment", note, parse=False)
+                        except RuntimeError as e:  # one bad issue must not stop the run
+                            failed += 1
+                            why = re.search(r"HTTP \d+", str(e))  # not the whole message: it can quote the private PR
+                            print(f"WARN {ref} could not be closed ({why.group(0) if why else type(e).__name__})")
+                            continue
+                    closed += 1
+                    print(f"{'closed' if apply else 'would: close'} {ref}")
+    print(f"\n{closed} issue(s) {'closed' if apply else 'to close'} for pull requests merged in the last {days} days"
+          + (f", {failed} failed" if failed else ""))
+    if failed:
+        sys.exit(1)
+
+
 # -------------------------------------------------------------------------------------------- close-audit
 def cmd_close_audit(conf, days, apply):
     since = datetime.now(timezone.utc) - timedelta(days=days)
@@ -265,8 +344,7 @@ def cmd_close_audit(conf, days, apply):
         ok, why = False, "closed by hand with no 'Verified:' line"
         if closer.get("__typename") == "PullRequest":
             ref = f"{repo}#{i['number']}"
-            marks = [m for c in closer["comments"]["nodes"] for m in VERIFY_MARK.findall(c["body"])]
-            ok = ref in marks
+            ok = any(r == ref and v == "PASS" for _, r, v in verify_marks(closer["comments"]["nodes"]))
             why = f"closed by {closer['repository']['nameWithOwner']}#{closer['number']} with no verifier PASS for it"
         if not ok and any(re.search(r"^\**Verified:", c["body"], re.M) for c in issue["comments"]["nodes"]):
             ok = True
@@ -300,6 +378,8 @@ def main(argv):
         cmd_lifecycle(conf, argv[1], argv[2], apply)
     elif cmd == "sync":
         cmd_sync(conf, apply)
+    elif cmd == "close-merged":
+        cmd_close_merged(conf, int(opt("--days") or 2), apply)
     elif cmd == "close-audit":
         cmd_close_audit(conf, int(opt("--days") or 7), apply)
     else:
